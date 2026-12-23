@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using NLog;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.Music;
@@ -15,10 +17,25 @@ namespace NzbDrone.Core.Plugins;
 public interface IContentFilterService
 {
     HashSet<int> FilterContentForArtist(Artist artist, Album importedAlbum, MusicEnhancerOptions options);
+
+    /// <summary>
+    /// Artist-level pass: unmonitor monitored singles whose every track is
+    /// already on a monitored album/EP by the same artist. Returns how many
+    /// singles were acted on (or would be, in FlagOnly mode).
+    /// </summary>
+    int CleanUpRedundantSingles(Artist artist, MusicEnhancerOptions options);
 }
 
 public class ContentFilterService : IContentFilterService
 {
+    // Duration tolerance for a single track to count as the same recording
+    // as an album/EP track (matches the old Unique Singles default).
+    private const int SingleDurationToleranceMs = 3000;
+
+    // One singles pass per artist at a time; import, startup and rescan
+    // processing can overlap and must not double-act on the same single.
+    private static readonly ConcurrentDictionary<int, byte> SinglesPassInProgress = new();
+
     private readonly Logger _logger;
     private readonly ITrackService _trackService;
     private readonly IMediaFileService _mediaFileService;
@@ -144,6 +161,141 @@ public class ContentFilterService : IContentFilterService
             _logger.Error(ex, "MusicEnhancer: Error filtering content");
         }
         return excludedTrackIds;
+    }
+
+    public int CleanUpRedundantSingles(Artist artist, MusicEnhancerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(artist);
+        ArgumentNullException.ThrowIfNull(options);
+        if (!options.CleanUpRedundantSingles || options.VersionFilterAction == VersionFilterAction.Skip) return 0;
+        if (!SinglesPassInProgress.TryAdd(artist.Id, 0))
+        {
+            _logger.Debug("MusicEnhancer: Redundant-singles pass already running for '{0}'; skipping", artist.Name);
+            return 0;
+        }
+
+        try
+        {
+            var albums = _albumService.GetAlbumsByArtist(artist.Id) ?? new List<Album>();
+            var singles = albums.Where(a => a.Monitored && IsReleaseType(a, "Single")).ToList();
+            if (singles.Count == 0) return 0;
+
+            // Comparison set: tracks on monitored albums/EPs only. A match on
+            // an unmonitored release does not make the single redundant, since
+            // that release may be unwanted or incomplete.
+            var comparison = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            foreach (var album in albums.Where(a => a.Monitored && (IsReleaseType(a, "Album") || IsReleaseType(a, "EP"))))
+            {
+                foreach (var track in _trackService.GetTracksByAlbum(album.Id) ?? new List<Track>())
+                {
+                    var key = NormalizeTitle(track.Title);
+                    if (key.Length == 0) continue;
+                    if (!comparison.TryGetValue(key, out var durations))
+                        comparison[key] = durations = new List<int>();
+                    durations.Add(track.Duration);
+                }
+            }
+            if (comparison.Count == 0) return 0;
+
+            var acted = 0;
+            foreach (var single in singles)
+            {
+                try
+                {
+                    var tracks = _trackService.GetTracksByAlbum(single.Id) ?? new List<Track>();
+                    var downloaded = tracks.Where(t => t.TrackFileId > 0).ToList();
+                    if (tracks.Count == 0 || downloaded.Count == 0)
+                    {
+                        _logger.Debug("MusicEnhancer: Keeping single '{0}' by '{1}': no downloaded track files", single.Title, artist.Name);
+                        continue;
+                    }
+
+                    // Every track must be redundant, downloaded or not: one
+                    // exclusive track keeps the whole single.
+                    var exclusive = tracks.FirstOrDefault(t => !IsRedundant(t, comparison));
+                    if (exclusive != null)
+                    {
+                        _logger.Debug("MusicEnhancer: Keeping single '{0}' by '{1}': track '{2}' is not on a monitored album/EP", single.Title, artist.Name, exclusive.Title);
+                        continue;
+                    }
+
+                    acted++;
+                    if (options.VersionFilterAction != VersionFilterAction.Unmonitor)
+                    {
+                        _logger.Info("MusicEnhancer: Single '{0}' by '{1}' is fully redundant with monitored albums/EPs. Action is not 'Unmonitor', so it stays monitored.", single.Title, artist.Name);
+                        continue;
+                    }
+
+                    _logger.Info("MusicEnhancer: Unmonitoring redundant single '{0}' by '{1}' (all {2} track(s) on monitored albums/EPs)", single.Title, artist.Name, tracks.Count);
+                    _albumService.SetAlbumMonitored(single.Id, false);
+                    if (options.DeleteFilesAfterUnmonitor)
+                    {
+                        foreach (var track in downloaded)
+                        {
+                            DeleteTrackFile(artist, track, null);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error(ex, "MusicEnhancer: Redundant-singles cleanup failed for single '{0}'", single.Title);
+                }
+            }
+            return acted;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "MusicEnhancer: Redundant-singles cleanup failed for artist '{0}'", artist.Name);
+            return 0;
+        }
+        finally
+        {
+            SinglesPassInProgress.TryRemove(artist.Id, out _);
+        }
+    }
+
+    private static bool IsReleaseType(Album album, string type) =>
+        string.Equals(album.AlbumType?.Trim(), type, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRedundant(Track track, Dictionary<string, List<int>> comparison)
+    {
+        var key = NormalizeTitle(track.Title);
+        if (key.Length == 0 || !comparison.TryGetValue(key, out var durations)) return false;
+        // Duration must agree within tolerance when both sides know it; an
+        // unknown duration (0) on either side falls back to the title match.
+        return durations.Any(d => track.Duration <= 0 || d <= 0 ||
+            Math.Abs(track.Duration - d) <= SingleDurationToleranceMs);
+    }
+
+    /// <summary>
+    /// Base title (version qualifiers stripped) reduced to lowercase
+    /// letters/digits with single spaces, so punctuation and casing
+    /// differences do not block a match.
+    /// </summary>
+    internal static string NormalizeTitle(string? title)
+    {
+        var baseTitle = VersionMatcher.BaseTitle(title);
+        var builder = new StringBuilder(baseTitle.Length);
+        var lastWasSpace = true;
+        foreach (var c in baseTitle)
+        {
+            if (c is '\'' or '’' or '`')
+            {
+                // Apostrophes join, not split: "don't" must equal "dont".
+                continue;
+            }
+            if (char.IsLetterOrDigit(c))
+            {
+                builder.Append(char.ToLowerInvariant(c));
+                lastWasSpace = false;
+            }
+            else if (!lastWasSpace)
+            {
+                builder.Append(' ');
+                lastWasSpace = true;
+            }
+        }
+        return builder.ToString().Trim();
     }
 
     private bool ShouldFilterVersion(VersionType versionType, MusicEnhancerOptions options)
@@ -273,7 +425,10 @@ public class ContentFilterService : IContentFilterService
         }
     }
 
-    private void DeleteTrackFile(Artist artist, Track track, VersionType type)
+    // type is null for redundant-single deletion, where there is no version
+    // marker to verify; the shared/exists/inside-artist-folder safeguards
+    // still apply, but not the recording-ID conflict check.
+    private void DeleteTrackFile(Artist artist, Track track, VersionType? type)
     {
         try
         {
@@ -292,7 +447,7 @@ public class ContentFilterService : IContentFilterService
             }
 
             if (!System.IO.File.Exists(trackFile.Path) ||
-                (!MusicFileIdentity.HasNoRecordingIdConflict(trackFile.Path, track) && !HasTitleMarkerEvidence(trackFile.Path, track, type)))
+                (type != null && !MusicFileIdentity.HasNoRecordingIdConflict(trackFile.Path, track) && !HasTitleMarkerEvidence(trackFile.Path, track, type.Value)))
             {
                 _logger.Debug("MusicEnhancer: Matched file for '{0}' is missing or has a conflicting recording ID; skipping deletion", track.Title);
                 return;

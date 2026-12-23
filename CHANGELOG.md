@@ -5,6 +5,11 @@ All notable changes to the Lidarr Music Enhancer plugin will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the project uses four-component version numbers.
 
+## [1.0.4.0] - 2026-12-23
+
+### Added
+- Redundant-singles cleanup (replaces the Unique Singles plugin): a monitored single is unmonitored when every track on it is already on a monitored album or EP by the same artist (same base title with version qualifiers stripped, punctuation/case-insensitive, duration within 3 seconds when both are known). Singles with any exclusive track, no downloaded files, or matches only on unmonitored releases are kept. Runs once per artist after imports, startup scans and artist rescans; kept singles log one Debug line each instead of flooding Info. New default-on setting "Clean up redundant singles" (including existing connections); follows the version filter action, and files are deleted only when "Delete matched track files" is on, with the usual shared/outside-folder/symlink safeguards.
+
 ## [1.0.3.1] - 2026-12-23
 
 ### Fixed

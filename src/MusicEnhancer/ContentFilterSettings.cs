@@ -31,6 +31,7 @@ public class MusicEnhancerSettings : IProviderConfig
         EnableInstrumentalFiltering = true;
         ScanUnmonitoredAlbumsOnStartup = true;
         ProcessOnArtistRescan = true;
+        CleanUpRedundantSingles = true;
         MinimumTrackDurationMs = 30000; // 30 seconds minimum
         MaximumTrackDurationMs = 600000; // 10 minutes maximum
         DeleteFilesAfterUnmonitor = false;
@@ -139,6 +140,9 @@ public class MusicEnhancerSettings : IProviderConfig
     [FieldDefinition(32, Label = "Process artist after Lidarr rescan", Type = FieldType.Checkbox, HelpText = "Run filtering and enabled metadata tagging after Lidarr rescans an artist, catching files added outside Lidarr imports (e.g. Soulsync). May add work to every rescan. On by default, including existing connections.")]
     public bool ProcessOnArtistRescan { get; set; }
 
+    [FieldDefinition(33, Label = "Clean up redundant singles", Type = FieldType.Checkbox, HelpText = "Unmonitor a monitored single when every track on it is already on a monitored album or EP by the same artist (same base title, duration within 3 seconds). Singles with any exclusive track are kept. Follows the version filter action above; files are deleted only if Delete matched track files is on. On by default, including existing connections.")]
+    public bool CleanUpRedundantSingles { get; set; }
+
     /// <summary>
     /// Converts settings to a validated MusicEnhancerOptions snapshot.
     /// </summary>
@@ -172,7 +176,8 @@ public class MusicEnhancerSettings : IProviderConfig
             EnableRecordingMetadataLookup,
             EnableInstrumentalFiltering,
             ScanUnmonitoredAlbumsOnStartup,
-            ProcessOnArtistRescan);
+            ProcessOnArtistRescan,
+            CleanUpRedundantSingles);
     }
 
     private static HashSet<string> ParseReleaseTypes(string? releaseTypesString)

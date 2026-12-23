@@ -211,7 +211,7 @@ try
     Check(!filterSettings.DeleteFilesAfterUnmonitor, "file deletion defaults off for new settings");
     var oldSettings = System.Text.Json.JsonSerializer.Deserialize<MusicEnhancerSettings>("{\"DeleteFilesAfterUnmonitor\":true,\"DiscogsApiSecret\":\"saved-value\"}")!;
     Check(oldSettings.DeleteFilesAfterUnmonitor && oldSettings.DiscogsApiSecret == "saved-value" && !oldSettings.EnableRecordingMetadataLookup, "existing settings and legacy secret retained");
-    Check(oldSettings.EnableInstrumentalFiltering && oldSettings.ScanUnmonitoredAlbumsOnStartup && oldSettings.ProcessOnArtistRescan, "new default-on settings apply to existing connections missing the fields");
+    Check(oldSettings.EnableInstrumentalFiltering && oldSettings.ScanUnmonitoredAlbumsOnStartup && oldSettings.ProcessOnArtistRescan && oldSettings.CleanUpRedundantSingles, "new default-on settings apply to existing connections missing the fields");
     var reviewCandidates = filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
     Check(reviewCandidates.SetEquals(new[] { 1, 2, 3 }), "filter returns only selected unwanted track IDs");
     Check(deleted.Count == 0 && unmonitored == 0, "flag-only never deletes or unmonitors");
@@ -324,6 +324,87 @@ try
     Check(deleted.Count == 0, "instrumental track kept when filtering disabled");
     filterSettings.EnableInstrumentalFiltering = true;
 
+    // Redundant-singles cleanup (Unique Singles replacement).
+    var singlesAlbums = new List<Album>();
+    var singlesTracks = new Dictionary<int, List<Track>>();
+    var singlesPaths = new Dictionary<int, string>();
+    var singlesDeleted = new List<int>();
+    var singlesUnmonitored = new List<int>();
+    var singlesTrackService = Stub<ITrackService>.Create((method, args) => method.Name switch
+    {
+        "GetTracksByAlbum" => singlesTracks.GetValueOrDefault((int)args![0]!, new List<Track>()),
+        "GetTracksByFileId" => singlesTracks.Values.SelectMany(t => t).Where(t => t.TrackFileId == (int)args![0]!).ToList(),
+        _ => throw new Exception(method.Name)
+    });
+    var singlesFiles = Stub<IMediaFileService>.Create((method, args) => method.Name == "Get"
+        ? new TrackFile { Id = (int)args![0]!, Path = singlesPaths.GetValueOrDefault((int)args[0]!, "") }
+        : throw new Exception(method.Name));
+    var singlesDeleter = Stub<IDeleteMediaFiles>.Create((method, args) => { singlesDeleted.Add(((TrackFile)args![1]!).Id); return null; });
+    var singlesAlbumService = Stub<IAlbumService>.Create((method, args) => method.Name switch
+    {
+        "GetAlbumsByArtist" => singlesAlbums,
+        "SetAlbumMonitored" => SinglesSetMonitored(args),
+        _ => throw new Exception(method.Name)
+    });
+    object? SinglesSetMonitored(object?[]? args)
+    {
+        var id = (int)args![0]!;
+        if ((bool)args[1]! == false) singlesUnmonitored.Add(id);
+        foreach (var a in singlesAlbums.Where(a => a.Id == id)) a.Monitored = (bool)args[1]!;
+        return null;
+    }
+    var singlesFilter = new ContentFilterService(LogManager.GetCurrentClassLogger(), singlesTrackService, singlesFiles, singlesDeleter, singlesAlbumService);
+    var singlesArtist = new Artist { Id = 77, Name = "Singles Artist", Path = testDir };
+    var singlesSettings = new MusicEnhancerSettings { VersionFilterAction = VersionFilterAction.Unmonitor, DeleteFilesAfterUnmonitor = true };
+    void ResetSingles(bool albumMonitored = true)
+    {
+        singlesAlbums.Clear();
+        singlesTracks.Clear();
+        singlesDeleted.Clear();
+        singlesUnmonitored.Clear();
+        singlesAlbums.Add(new Album { Id = 50, Title = "The Album", AlbumType = "Album", Monitored = albumMonitored });
+        singlesAlbums.Add(new Album { Id = 51, Title = "Song - Single", AlbumType = "Single", Monitored = true });
+        singlesTracks[50] = new List<Track>
+        {
+            new() { Id = 500, TrackFileId = 600, Title = "Don't Stop!", Duration = 180000 },
+            new() { Id = 501, TrackFileId = 601, Title = "Other Song", Duration = 200000 }
+        };
+        singlesTracks[51] = new List<Track>
+        {
+            new() { Id = 510, TrackFileId = 610, Title = "Dont Stop", Duration = 181500 },
+            new() { Id = 511, TrackFileId = 611, Title = "Other Song (Album Version)", Duration = 199000 }
+        };
+        singlesPaths[610] = TrackFixture("Dont Stop");
+        singlesPaths[611] = TrackFixture("Other Song");
+    }
+    ResetSingles();
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 1, "redundant single acted on");
+    Check(singlesUnmonitored.SequenceEqual(new[] { 51 }) && singlesDeleted.SequenceEqual(new[] { 610, 611 }), "redundant single unmonitored and files deleted");
+    ResetSingles();
+    singlesTracks[51].Add(new Track { Id = 512, TrackFileId = 612, Title = "Exclusive B-Side", Duration = 150000 });
+    singlesPaths[612] = TrackFixture("Exclusive B-Side");
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 0 && singlesUnmonitored.Count == 0 && singlesDeleted.Count == 0, "single with exclusive track kept");
+    ResetSingles();
+    singlesTracks[51][0].Duration = 190000;
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 0 && singlesUnmonitored.Count == 0 && singlesDeleted.Count == 0, "duration mismatch keeps single");
+    ResetSingles();
+    singlesSettings.VersionFilterAction = VersionFilterAction.FlagOnly;
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 1 && singlesUnmonitored.Count == 0 && singlesDeleted.Count == 0, "flag-only reports redundant single without acting");
+    singlesSettings.VersionFilterAction = VersionFilterAction.Skip;
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 0 && singlesUnmonitored.Count == 0, "skip action does nothing for singles");
+    singlesSettings.VersionFilterAction = VersionFilterAction.Unmonitor;
+    singlesSettings.CleanUpRedundantSingles = false;
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 0 && singlesUnmonitored.Count == 0 && singlesDeleted.Count == 0, "singles cleanup setting off does nothing");
+    singlesSettings.CleanUpRedundantSingles = true;
+    ResetSingles(albumMonitored: false);
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 0 && singlesUnmonitored.Count == 0 && singlesDeleted.Count == 0, "match on unmonitored album only keeps single");
+    ResetSingles();
+    singlesTracks[51].ForEach(t => t.TrackFileId = 0);
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 0 && singlesUnmonitored.Count == 0, "single with no downloaded files kept");
+    ResetSingles();
+    singlesSettings.DeleteFilesAfterUnmonitor = false;
+    Check(singlesFilter.CleanUpRedundantSingles(singlesArtist, singlesSettings.ToFilterOptions()) == 1 && singlesUnmonitored.SequenceEqual(new[] { 51 }) && singlesDeleted.Count == 0, "redundant single unmonitored without deletion when delete setting off");
+
     var startupDefinitions = new List<NotificationDefinition>
     {
         new() { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings() },
@@ -332,6 +413,7 @@ try
     var startupAlbums = new List<Album> { new() { Id = 10, Monitored = true }, new() { Id = 11, Monitored = true }, new() { Id = 12, Monitored = false } };
     var startupFilterCount = 0;
     var startupMetadataCount = 0;
+    var startupSinglesCount = 0;
     var factory = Stub<INotificationFactory>.Create((method, args) => method.Name == "All" ? startupDefinitions : throw new Exception(method.Name));
     var startupArtists = Stub<IArtistService>.Create((method, args) => method.Name == "GetAllArtists" ? new List<Artist> { new() { Monitored = true } } : throw new Exception(method.Name));
     var startupAlbumService = Stub<IAlbumService>.Create((method, args) => method.Name == "GetAlbumsByArtist" ? startupAlbums : throw new Exception(method.Name));
@@ -339,14 +421,14 @@ try
     var startupMetadata = Stub<IMetadataEnhancerService>.Create((method, args) => StartupMetadata());
     var startup = new MusicEnhancerStartupService(startupArtists, startupAlbumService, startupFilter, startupMetadata, factory, LogManager.GetCurrentClassLogger());
     startup.HandleAsync(new ApplicationStartedEvent());
-    Check(startupFilterCount == 3 && startupMetadataCount == 2, "startup selects enabled connection, includes unmonitored albums and continues after an album error");
+    Check(startupFilterCount == 3 && startupMetadataCount == 2 && startupSinglesCount == 1, "startup selects enabled connection, includes unmonitored albums, runs singles pass once per artist and continues after an album error");
     startupDefinitions.Add(new NotificationDefinition { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings { ScanLibraryOnStartup = true } });
     startup.HandleAsync(new ApplicationStartedEvent());
     Check(startupFilterCount == 3, "startup refuses conflicting enabled connections");
     startupDefinitions.Clear();
     startupDefinitions.Add(new NotificationDefinition { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings() });
     startup.HandleAsync(new ArtistScannedEvent(new Artist { Monitored = false }));
-    Check(startupFilterCount == 6 && startupMetadataCount == 4, "artist rescan processes monitored and unmonitored albums");
+    Check(startupFilterCount == 6 && startupMetadataCount == 4 && startupSinglesCount == 2, "artist rescan processes monitored and unmonitored albums and runs singles pass");
 
     var filePath = CopyFixture("flac");
     var track = new Track { Id = 7, TrackFileId = 12, Title = "Song", Explicit = true };
@@ -555,6 +637,8 @@ try
     object? Unmonitor() { unmonitored++; return null; }
     object? StartupFilter(object?[]? args)
     {
+        // CleanUpRedundantSingles(artist, options) vs FilterContentForArtist(artist, album, options)
+        if (args![1] is MusicEnhancerOptions) { startupSinglesCount++; return 0; }
         startupFilterCount++;
         if (((Album)args![1]!).Id == 10) throw new InvalidOperationException("synthetic album failure");
         return new HashSet<int> { 100 };

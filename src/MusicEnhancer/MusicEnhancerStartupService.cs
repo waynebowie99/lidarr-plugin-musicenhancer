@@ -81,6 +81,15 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
                 _logger.Error(ex, "MusicEnhancer: Rescan processing failed for album '{0}'", album.Title);
             }
         }
+
+        try
+        {
+            _contentFilterService.CleanUpRedundantSingles(message.Artist, options);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "MusicEnhancer: Rescan redundant-singles cleanup failed for artist '{0}'", message.Artist.Name);
+        }
     }
 
     public void HandleAsync(ApplicationStartedEvent message)
@@ -119,6 +128,10 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
                             _logger.Error(ex, "MusicEnhancer: Startup processing failed for album '{0}'", album.Title);
                         }
                     }
+
+                    // Once per artist, after its albums: not per album, so
+                    // the comparison set is built a single time.
+                    _contentFilterService.CleanUpRedundantSingles(artist, options);
                 }
                 catch (Exception ex)
                 {

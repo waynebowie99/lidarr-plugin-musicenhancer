@@ -51,6 +51,9 @@ public class MusicEnhancer : NotificationBase<MusicEnhancerSettings>
 
             var filteredTrackIds = _contentFilterService.FilterContentForArtist(message.Artist, message.Album, options);
             _metadataEnhancerService.EnhanceMetadataForArtist(message.Artist, message.Album, options, filteredTrackIds);
+            // An imported album can make existing singles redundant, and an
+            // imported single may already be covered by the artist's albums.
+            _contentFilterService.CleanUpRedundantSingles(message.Artist, options);
         }
         catch (Exception ex)
         {

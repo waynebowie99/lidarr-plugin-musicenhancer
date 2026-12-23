@@ -24,7 +24,9 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: |
+          8.0.x
+          10.0.x
 
     - name: Prepare Lidarr binaries
       run: python scripts/prepare-lidarr.py
@@ -40,8 +42,8 @@ jobs:
       with:
         name: plugin-package
         path: |
-          src/MusicEnhancer/bin/Release/net8.0/Lidarr.Plugin.MusicEnhancer.dll
           src/MusicEnhancer/bin/Release/net8.0/Lidarr.Plugin.MusicEnhancer.net8.0.zip
+          src/MusicEnhancer/bin/Release/net10.0/Lidarr.Plugin.MusicEnhancer.net10.0.zip
         retention-days: 7
 
   release:
@@ -62,8 +64,8 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         files: |
-          release/Lidarr.Plugin.MusicEnhancer.dll
           release/Lidarr.Plugin.MusicEnhancer.net8.0.zip
+          release/Lidarr.Plugin.MusicEnhancer.net10.0.zip
         generate_release_notes: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,21 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net8.0</TargetFramework>
+		<TargetFrameworks>net8.0;net10.0</TargetFrameworks>
 		<DebugType Condition="'$(Configuration)'=='Debug'">embedded</DebugType>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<AssemblyName>Lidarr.Plugin.MusicEnhancer</AssemblyName>
-		<AssemblyVersion>1.0.3.0</AssemblyVersion>
+		<AssemblyVersion>1.0.3.1</AssemblyVersion>
 		<Author>waynebowie99</Author>
 		<RepoUrl>https://github.com/waynebowie99/lidarr-plugin-musicenhancer</RepoUrl>
 		<InformationalVersion>$(AssemblyVersion)</InformationalVersion>
 		<!--
 			Compile against the verified Lidarr release assemblies fetched by
 			scripts/prepare-lidarr.py instead of building the Lidarr source tree.
-			Keep this version in sync with prepare-lidarr.py.
+			Keep these versions in sync with prepare-lidarr.py. Lidarr 3.x runs
+			on .NET 8, Lidarr 4.x on .NET 10, and PluginService only installs
+			the zip matching the host framework, so ship both.
 		-->
-		<LidarrVersion>3.1.6.5079</LidarrVersion>
+		<LidarrVersion Condition="'$(TargetFramework)' == 'net8.0'">3.1.6.5079</LidarrVersion>
+		<LidarrVersion Condition="'$(TargetFramework)' == 'net10.0'">4.0.0.5292</LidarrVersion>
 		<LidarrReferenceDir>$(MSBuildThisFileDirectory)..\..\_temp\lidarr\$(LidarrVersion)\</LidarrReferenceDir>
 	</PropertyGroup>
 
@@ -48,14 +51,15 @@
 	</Target>
 
 	<!-- Package release target - creates ZIP file for plugin installation -->
-	<Target Name="PackageRelease" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+	<!-- Inner builds only: the multi-target outer build has no TargetFramework/TargetDir. -->
+	<Target Name="PackageRelease" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' and '$(TargetFramework)' != ''">
 		<PropertyGroup>
 			<ReleasePackageDir>$(IntermediateOutputPath)package/</ReleasePackageDir>
 		</PropertyGroup>
 		<RemoveDir Directories="$(ReleasePackageDir)" />
 		<MakeDir Directories="$(ReleasePackageDir)" />
 		<Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(ReleasePackageDir)" />
-		<ZipDirectory SourceDirectory="$(ReleasePackageDir)" DestinationFile="$(TargetDir)$(TargetName).net8.0.zip" Overwrite="true" />
+		<ZipDirectory SourceDirectory="$(ReleasePackageDir)" DestinationFile="$(TargetDir)$(TargetName).$(TargetFramework).zip" Overwrite="true" />
 	</Target>
 
 </Project>

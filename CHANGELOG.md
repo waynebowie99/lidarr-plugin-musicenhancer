@@ -5,6 +5,11 @@ All notable changes to the Lidarr Music Enhancer plugin will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the project uses four-component version numbers.
 
+## [1.0.3.1] - 2026-12-23
+
+### Fixed
+- Ship both `net8.0` and `net10.0` release ZIPs. Lidarr 4 runs on .NET 10 and its PluginService only installs the ZIP matching the host framework, so 1.0.3.0 (net8.0 only) could not be installed or updated on Lidarr 4 ("No compatible release found ... with framework net10.0"). The net10.0 build compiles against Lidarr 4.0.0.5292 assemblies; net8.0 still compiles against 3.1.6.5079 for Lidarr 3.
+
 ## [1.0.3.0] - 2026-12-23
 
 ### Fixed

@@ -1,6 +1,6 @@
 # Development
 
-Requirements: .NET 8 SDK and Python 3. The plugin builds against verified prebuilt Lidarr assemblies, without a Lidarr submodule.
+Requirements: .NET 8 and .NET 10 SDKs and Python 3. The plugin builds against verified prebuilt Lidarr assemblies, without a Lidarr submodule.
 
 ```bash
 python3 scripts/prepare-lidarr.py
@@ -8,7 +8,7 @@ dotnet build src/MusicEnhancer/MusicEnhancer.csproj -c Release
 dotnet run --project tests/MusicEnhancer.Tests/MusicEnhancer.Tests.csproj -c Release
 ```
 
-Windows can use `python` instead of `python3`. Release builds produce the DLL and `Lidarr.Plugin.MusicEnhancer.net8.0.zip` in `src/MusicEnhancer/bin/Release/net8.0/`. The release workflow runs the offline tests before publishing.
+Windows can use `python` instead of `python3`. Release builds produce `Lidarr.Plugin.MusicEnhancer.net8.0.zip` (Lidarr 3) and `Lidarr.Plugin.MusicEnhancer.net10.0.zip` (Lidarr 4) under `src/MusicEnhancer/bin/Release/<tfm>/`. The release workflow runs the offline tests before publishing.
 
 Tests cover metadata round trips, preservation, online lookup responses, startup behavior, title matching and destructive-action safety. `MUSICENHANCER_LIVE_TEST=1` enables optional network-dependent checks; the regular suite does not require external services.
 

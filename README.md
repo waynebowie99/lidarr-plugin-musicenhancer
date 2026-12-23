@@ -8,7 +8,7 @@ A Lidarr plugin that detects selected alternate versions and optionally fills mi
 2. Restart Lidarr, then add **Music Enhancer** in **Settings → Connect**.
 3. Check **On Release Import** to process newly imported releases. Optionally enable **Scan library on startup** and restart to process existing albums of monitored artists (unmonitored albums included by default).
 
-Lidarr must support plugins. The plugin targets .NET 8 and is built against Lidarr 3.1.6.5079; it has also been smoke-tested against 3.2.1.5196. For a manual install, extract the release ZIP into `/config/plugins/waynebowie99/lidarr-plugin-musicenhancer/` (or the equivalent app-data directory), then restart Lidarr.
+Lidarr must support plugins. The plugin multi-targets .NET 8 (Lidarr 3, built against 3.1.6.5079, smoke-tested against 3.2.1.5196) and .NET 10 (Lidarr 4, built against 4.0.0.5292); releases ship both `Lidarr.Plugin.MusicEnhancer.net8.0.zip` and `Lidarr.Plugin.MusicEnhancer.net10.0.zip`, and Lidarr's plugin installer picks the one matching its framework. For a manual install, extract the ZIP matching your Lidarr's framework into `/config/plugins/waynebowie99/lidarr-plugin-musicenhancer/` (or the equivalent app-data directory), then restart Lidarr.
 
 ## Version filtering and file safety
 

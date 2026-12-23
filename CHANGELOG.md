@@ -5,6 +5,12 @@ All notable changes to the Lidarr Music Enhancer plugin will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the project uses four-component version numbers.
 
+## [1.0.5.0] - 2026-12-23
+
+### Changed
+- Startup scan speed: artists process 4 at a time (albums sequential within an artist), metadata workers increased to 8 with per-file locks instead of one global lock, advisory check reuses the already-open file.
+- Skip-unchanged cache: track files whose size/mtime, track identity, and relevant settings are unchanged since last processing are skipped on later scans. Persisted as JSON in the user config directory (MusicEnhancer/processed-files.json), so repeat startup/rescan passes only touch new or changed files. Delete that file to force a full reprocess.
+
 ## [1.0.4.1] - 2026-12-23
 
 ### Fixed

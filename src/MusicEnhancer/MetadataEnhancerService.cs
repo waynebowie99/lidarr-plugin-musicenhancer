@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,7 +28,10 @@ public class MetadataEnhancerService : IMetadataEnhancerService
     private readonly IAdditionalMetadataLookupService _additionalLookup;
     private readonly IRootFolderWatchingService _watcher;
     private readonly Logger _logger;
-    private static readonly object WriteLock = new();
+    // Per-file locks: distinct files process in parallel; the same file
+    // (shared/duplicated tracks) never writes concurrently.
+    private static readonly ConcurrentDictionary<string, object> FileLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static object LockFor(string path) => FileLocks.GetOrAdd(path, _ => new object());
 
     public MetadataEnhancerService(ITrackService tracks, IMediaFileService files, IExplicitLookupService lookup, IAdditionalMetadataLookupService additionalLookup, IRootFolderWatchingService watcher, Logger logger)
     {
@@ -56,7 +60,10 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         var candidates = new List<(Track Track, TrackFile File, bool CorrectRecordingId)>();
         var mismatched = 0;
         var failures = 0;
-        foreach (var track in _tracks.GetTracksByAlbum(album.Id).Where(t => t.TrackFileId > 0))
+        var albumTracks = _tracks.GetTracksByAlbum(album.Id).Where(t => t.TrackFileId > 0).ToList();
+        var optionsKey = ProcessedFileCache.OptionsKey(options);
+        var skippedUnchanged = 0;
+        foreach (var track in albumTracks)
         {
             try
             {
@@ -81,11 +88,15 @@ public class MetadataEnhancerService : IMetadataEnhancerService
                     continue;
                 }
 
-                RecordingIdState recordingId;
-                lock (WriteLock)
+                var identity = $"{track.Id}|{track.Explicit}|{track.ForeignRecordingId}|{track.Title}";
+                if (ProcessedFileCache.IsProcessed(file.Path,
+                        ProcessedFileCache.Fingerprint(file.Path, identity, optionsKey)))
                 {
-                    recordingId = MusicFileIdentity.ClassifyRecordingId(file.Path, track);
+                    skippedUnchanged++;
+                    continue;
                 }
+
+                var recordingId = MusicFileIdentity.ClassifyRecordingId(file.Path, track);
                 if (recordingId == RecordingIdState.TitleMismatch)
                 {
                     // Embedded title names a different song: leave the file
@@ -106,11 +117,19 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         var corrected = 0;
         var tagged = 0;
         var lyricsAdded = 0;
-        Parallel.ForEach(candidates, new ParallelOptions { MaxDegreeOfParallelism = 4 }, candidate =>
+        Parallel.ForEach(candidates, new ParallelOptions { MaxDegreeOfParallelism = 8 }, candidate =>
         {
             try
             {
                 var result = ProcessTrack(artist, album, candidate.Track, candidate.File, options, candidate.CorrectRecordingId);
+                // Fingerprint after processing so our own tag writes are
+                // part of the recorded state and the file skips next scan.
+                if (result.Complete)
+                {
+                    var identity = $"{candidate.Track.Id}|{candidate.Track.Explicit}|{candidate.Track.ForeignRecordingId}|{candidate.Track.Title}";
+                    ProcessedFileCache.MarkProcessed(candidate.File.Path,
+                        ProcessedFileCache.Fingerprint(candidate.File.Path, identity, optionsKey));
+                }
                 if (result.CorrectedRecordingId) Interlocked.Increment(ref corrected);
                 if (result.TaggedAdvisory) Interlocked.Increment(ref tagged);
                 if (result.AddedLyrics) Interlocked.Increment(ref lyricsAdded);
@@ -132,18 +151,23 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         {
             _logger.Info("MusicEnhancer: Tagged {0} track(s) and added {1} lyrics sidecar(s) in '{2}'", tagged, lyricsAdded, album.Title);
         }
+        ProcessedFileCache.Flush();
+        if (skippedUnchanged > 0)
+        {
+            _logger.Debug("MusicEnhancer: Skipped {0} unchanged track(s) in '{1}'", skippedUnchanged, album.Title);
+        }
         if (failures > 0)
         {
             _logger.Warn("MusicEnhancer: Metadata processing failed for {0} track(s) in '{1}' (details at Debug)", failures, album.Title);
         }
     }
 
-    private (bool CorrectedRecordingId, bool TaggedAdvisory, bool AddedLyrics) ProcessTrack(Artist artist, Album album, Track track, TrackFile file, MusicEnhancerOptions options, bool correctRecordingId)
+    private (bool CorrectedRecordingId, bool TaggedAdvisory, bool AddedLyrics, bool Complete) ProcessTrack(Artist artist, Album album, Track track, TrackFile file, MusicEnhancerOptions options, bool correctRecordingId)
     {
         var correctedRecordingId = false;
         if (correctRecordingId)
         {
-            lock (WriteLock)
+            lock (LockFor(file.Path))
             {
                 correctedRecordingId = MusicFileIdentity.CorrectStaleRecordingId(file.Path, track,
                     () => _watcher.ReportFileSystemChangeBeginning(file.Path));
@@ -160,10 +184,10 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         bool missingRecordingMetadata = false;
         string? isrc = null;
 
-        lock (WriteLock)
+        lock (LockFor(file.Path))
         {
             using var audio = TagLib.File.Create(file.Path);
-            if (options.EnableExplicitTagging) hasAdvisory = AdvisoryTagWriter.HasRating(file.Path);
+            if (options.EnableExplicitTagging) hasAdvisory = AdvisoryTagWriter.HasRating(audio);
             if (options.EnableLyricsLookup) hasLyrics = LyricsSidecarWriter.HasLyrics(file.Path);
             if (options.EnableLibraryTagging)
             {
@@ -228,7 +252,7 @@ public class MetadataEnhancerService : IMetadataEnhancerService
 
         if (options.EnableLibraryTagging)
         {
-            lock (WriteLock)
+            lock (LockFor(file.Path))
             {
                 if (LibraryMetadataWriter.WriteIfMissing(file.Path, artist, album, track, bpm, composers, moods, recordingToWrite,
                     () => _watcher.ReportFileSystemChangeBeginning(file.Path))) UpdateFile(file);
@@ -238,7 +262,7 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         var addedLyrics = false;
         if (lyrics != null)
         {
-            lock (WriteLock)
+            lock (LockFor(file.Path))
             {
                 addedLyrics = LyricsSidecarWriter.WriteIfMissing(file.Path, lyrics,
                     () => _watcher.ReportFileSystemChangeBeginning(Path.ChangeExtension(file.Path, ".lrc")));
@@ -249,7 +273,7 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         var taggedAdvisory = false;
         if (options.EnableExplicitTagging && !hasAdvisory && rating.HasValue)
         {
-            lock (WriteLock)
+            lock (LockFor(file.Path))
             {
                 if (AdvisoryTagWriter.WriteIfMissing(file.Path, rating.Value,
                     () => _watcher.ReportFileSystemChangeBeginning(file.Path)))
@@ -260,7 +284,15 @@ public class MetadataEnhancerService : IMetadataEnhancerService
                 }
             }
         }
-        return (correctedRecordingId, taggedAdvisory, addedLyrics);
+        // Incomplete when a needed lookup came back empty: do not cache,
+        // so a later scan retries (data may appear upstream).
+        var complete = !(needsOnlineRating && rating == null)
+            && !(options.EnableLyricsLookup && !hasLyrics && lyrics == null)
+            && !(options.EnableBpmLookup && options.EnableLibraryTagging && missingBpm && bpm == null)
+            && !(options.EnableComposerLookup && options.EnableLibraryTagging && missingComposers && (composers == null || composers.Length == 0))
+            && !(options.EnableMoodLookup && options.EnableLibraryTagging && missingMood && (moods == null || moods.Length == 0))
+            && !(options.EnableRecordingMetadataLookup && options.EnableLibraryTagging && missingRecordingMetadata && recording == null);
+        return (correctedRecordingId, taggedAdvisory, addedLyrics, complete);
     }
 
     private void UpdateFile(TrackFile file)
@@ -322,7 +354,7 @@ public static class AdvisoryTagWriter
         return clean;
     }
 
-    private static bool HasRating(TagLib.File file)
+    internal static bool HasRating(TagLib.File file)
     {
         if (file.GetTag(TagTypes.Xiph) is XiphComment xiph &&
             new[] { "ITUNESADVISORY", "EXPLICIT", "RTNG" }.Any(name => xiph.GetField(name).Length > 0))

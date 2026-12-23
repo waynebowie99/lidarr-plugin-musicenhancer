@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Core.Lifecycle;
 using NzbDrone.Core.Messaging.Events;
@@ -104,14 +106,12 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
 
         try
         {
-            foreach (var artist in _artistService.GetAllArtists())
+            // Artists are independent; process several at once. Albums stay
+            // sequential within an artist (singles cleanup compares them).
+            Parallel.ForEach(_artistService.GetAllArtists().Where(a => a.Monitored),
+                new ParallelOptions { MaxDegreeOfParallelism = 4 }, artist =>
             {
-                if (!artist.Monitored)
-                {
-                    continue;
-                }
-
-                artistsScanned++;
+                Interlocked.Increment(ref artistsScanned);
 
                 try
                 {
@@ -121,7 +121,7 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
                         {
                             var filteredTrackIds = _contentFilterService.FilterContentForArtist(artist, album, options);
                             _metadataEnhancerService.EnhanceMetadataForArtist(artist, album, options, filteredTrackIds);
-                            albumsScanned++;
+                            Interlocked.Increment(ref albumsScanned);
                         }
                         catch (Exception ex)
                         {
@@ -137,7 +137,7 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
                 {
                     _logger.Error(ex, "MusicEnhancer: Startup processing failed for artist '{0}'", artist.Name);
                 }
-            }
+            });
         }
         catch (Exception ex)
         {

@@ -668,6 +668,22 @@ try
         Check(liveExtra.LookupBpm("USUM71703861", 207959) == 115, "live Deezer BPM");
         Check(!string.IsNullOrEmpty(liveExtra.LookupLyrics("Borislav Slavov", "Baldur's Gate 3 (Original Game Soundtrack)", "I Want to Live", 233000)), "live LRCLIB lyrics");
     }
+    // Skip-unchanged cache: fingerprint changes with file/settings, stable otherwise.
+    var cacheFile = Path.Combine(testDir, "cache-test.flac");
+    System.IO.File.WriteAllText(cacheFile, "x");
+    var optsA = new MusicEnhancerOptions(new HashSet<string>(), VersionFilterAction.Unmonitor, true, true, true, true, true, true, true, 0, 0, false, true, true, true, null);
+    var fp1 = ProcessedFileCache.Fingerprint(cacheFile, "1|False|abc|Title", ProcessedFileCache.OptionsKey(optsA));
+    Check(!ProcessedFileCache.IsProcessed(cacheFile, fp1), "cache miss before mark");
+    ProcessedFileCache.MarkProcessed(cacheFile, fp1);
+    Check(ProcessedFileCache.IsProcessed(cacheFile, fp1), "cache hit after mark");
+    System.IO.File.AppendAllText(cacheFile, "y");
+    var fp2 = ProcessedFileCache.Fingerprint(cacheFile, "1|False|abc|Title", ProcessedFileCache.OptionsKey(optsA));
+    Check(fp1 != fp2 && !ProcessedFileCache.IsProcessed(cacheFile, fp2), "cache invalidates on file change");
+    Check(ProcessedFileCache.OptionsKey(optsA) != ProcessedFileCache.OptionsKey(
+        new MusicEnhancerOptions(new HashSet<string>(), VersionFilterAction.Unmonitor, true, true, true, true, true, true, true, 0, 0, false, false, true, true, null)),
+        "options key changes with settings");
+    ProcessedFileCache.Flush();
+
     Console.WriteLine("All metadata tests passed.");
 
     object? Update() { updates++; return null; }

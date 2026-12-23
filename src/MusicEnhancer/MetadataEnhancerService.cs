@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using NLog;
 using NzbDrone.Core.MediaFiles;
@@ -52,7 +53,9 @@ public class MetadataEnhancerService : IMetadataEnhancerService
 
         // Do database/path checks serially; perform only independent external lookups in
         // the bounded workers below. Filtered tracks are excluded before any network call.
-        var candidates = new List<(Track Track, TrackFile File)>();
+        var candidates = new List<(Track Track, TrackFile File, bool CorrectRecordingId)>();
+        var mismatched = 0;
+        var failures = 0;
         foreach (var track in _tracks.GetTracksByAlbum(album.Id).Where(t => t.TrackFileId > 0))
         {
             try
@@ -78,37 +81,77 @@ public class MetadataEnhancerService : IMetadataEnhancerService
                     continue;
                 }
 
+                RecordingIdState recordingId;
                 lock (WriteLock)
                 {
-                    if (!MusicFileIdentity.HasNoRecordingIdConflict(file.Path, track))
-                    {
-                        _logger.Warn("MusicEnhancer: Recording ID in '{0}' conflicts with Lidarr; leaving metadata unchanged", file.Path);
-                        continue;
-                    }
+                    recordingId = MusicFileIdentity.ClassifyRecordingId(file.Path, track);
                 }
-                candidates.Add((track, file));
+                if (recordingId == RecordingIdState.TitleMismatch)
+                {
+                    // Embedded title names a different song: leave the file
+                    // alone. Debug only; counted in the per-album summary.
+                    mismatched++;
+                    _logger.Debug("MusicEnhancer: Recording ID in '{0}' conflicts with Lidarr and titles differ; leaving metadata unchanged", file.Path);
+                    continue;
+                }
+                candidates.Add((track, file, recordingId == RecordingIdState.StaleTitleMatch));
             }
             catch (Exception ex)
             {
-                _logger.Warn(ex, "MusicEnhancer: Unable to prepare metadata for track '{0}'", track.Title);
+                failures++;
+                _logger.Debug(ex, "MusicEnhancer: Unable to prepare metadata for track '{0}'", track.Title);
             }
         }
 
+        var corrected = 0;
+        var tagged = 0;
+        var lyricsAdded = 0;
         Parallel.ForEach(candidates, new ParallelOptions { MaxDegreeOfParallelism = 4 }, candidate =>
         {
             try
             {
-                ProcessTrack(artist, album, candidate.Track, candidate.File, options);
+                var result = ProcessTrack(artist, album, candidate.Track, candidate.File, options, candidate.CorrectRecordingId);
+                if (result.CorrectedRecordingId) Interlocked.Increment(ref corrected);
+                if (result.TaggedAdvisory) Interlocked.Increment(ref tagged);
+                if (result.AddedLyrics) Interlocked.Increment(ref lyricsAdded);
             }
             catch (Exception ex)
             {
-                _logger.Warn(ex, "MusicEnhancer: Unable to tag track '{0}'", candidate.Track.Title);
+                Interlocked.Increment(ref failures);
+                _logger.Debug(ex, "MusicEnhancer: Unable to tag track '{0}'", candidate.Track.Title);
             }
         });
+
+        // One summary line per album instead of per-track Info/Warn floods
+        // during startup scans over whole libraries.
+        if (corrected > 0 || mismatched > 0)
+        {
+            _logger.Info("MusicEnhancer: Corrected stale recording IDs on {0} track(s) in '{1}'; skipped {2} mismatched", corrected, album.Title, mismatched);
+        }
+        if (tagged > 0 || lyricsAdded > 0)
+        {
+            _logger.Info("MusicEnhancer: Tagged {0} track(s) and added {1} lyrics sidecar(s) in '{2}'", tagged, lyricsAdded, album.Title);
+        }
+        if (failures > 0)
+        {
+            _logger.Warn("MusicEnhancer: Metadata processing failed for {0} track(s) in '{1}' (details at Debug)", failures, album.Title);
+        }
     }
 
-    private void ProcessTrack(Artist artist, Album album, Track track, TrackFile file, MusicEnhancerOptions options)
+    private (bool CorrectedRecordingId, bool TaggedAdvisory, bool AddedLyrics) ProcessTrack(Artist artist, Album album, Track track, TrackFile file, MusicEnhancerOptions options, bool correctRecordingId)
     {
+        var correctedRecordingId = false;
+        if (correctRecordingId)
+        {
+            lock (WriteLock)
+            {
+                correctedRecordingId = MusicFileIdentity.CorrectStaleRecordingId(file.Path, track,
+                    () => _watcher.ReportFileSystemChangeBeginning(file.Path));
+                if (correctedRecordingId) UpdateFile(file);
+            }
+            _logger.Debug("MusicEnhancer: Corrected stale recording ID in '{0}'", file.Path);
+        }
+
         bool hasAdvisory = false;
         bool hasLyrics = true;
         bool missingBpm = false;
@@ -137,7 +180,7 @@ public class MetadataEnhancerService : IMetadataEnhancerService
         int? rating = conflictingAdvisory ? null : clean ? 2 : track.Explicit ? 1 : null;
         if (conflictingAdvisory)
         {
-            _logger.Warn("MusicEnhancer: Conflicting clean and explicit metadata for '{0}'; leaving advisory unchanged", track.Title);
+            _logger.Debug("MusicEnhancer: Conflicting clean and explicit metadata for '{0}'; leaving advisory unchanged", track.Title);
         }
 
         var needsOnlineRating = options.EnableExplicitTagging && !hasAdvisory && !conflictingAdvisory && rating == null && options.EnableOnlineExplicitLookup;
@@ -192,16 +235,18 @@ public class MetadataEnhancerService : IMetadataEnhancerService
             }
         }
 
+        var addedLyrics = false;
         if (lyrics != null)
         {
             lock (WriteLock)
             {
-                if (LyricsSidecarWriter.WriteIfMissing(file.Path, lyrics,
-                    () => _watcher.ReportFileSystemChangeBeginning(Path.ChangeExtension(file.Path, ".lrc"))))
-                    _logger.Info("MusicEnhancer: Added lyrics sidecar for '{0}'", track.Title);
+                addedLyrics = LyricsSidecarWriter.WriteIfMissing(file.Path, lyrics,
+                    () => _watcher.ReportFileSystemChangeBeginning(Path.ChangeExtension(file.Path, ".lrc")));
+                if (addedLyrics) _logger.Debug("MusicEnhancer: Added lyrics sidecar for '{0}'", track.Title);
             }
         }
 
+        var taggedAdvisory = false;
         if (options.EnableExplicitTagging && !hasAdvisory && rating.HasValue)
         {
             lock (WriteLock)
@@ -210,10 +255,12 @@ public class MetadataEnhancerService : IMetadataEnhancerService
                     () => _watcher.ReportFileSystemChangeBeginning(file.Path)))
                 {
                     UpdateFile(file);
-                    _logger.Info("MusicEnhancer: Tagged '{0}' as {1}", track.Title, rating == 1 ? "explicit" : "clean");
+                    taggedAdvisory = true;
+                    _logger.Debug("MusicEnhancer: Tagged '{0}' as {1}", track.Title, rating == 1 ? "explicit" : "clean");
                 }
             }
         }
+        return (correctedRecordingId, taggedAdvisory, addedLyrics);
     }
 
     private void UpdateFile(TrackFile file)

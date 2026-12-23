@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using NzbDrone.Core.Music;
 
@@ -80,5 +81,36 @@ public static class VersionMatcher
         var suffix = Suffix.Match(result);
         if (suffix.Success) result = result[..suffix.Index];
         return Regex.Replace(result, @"\s+", " ").Trim().Trim('-', '–', '—').Trim();
+    }
+
+    /// <summary>
+    /// Base title (version qualifiers stripped) reduced to lowercase
+    /// letters/digits with single spaces, so punctuation and casing
+    /// differences do not block a same-song comparison.
+    /// </summary>
+    public static string NormalizeTitle(string? title)
+    {
+        var baseTitle = BaseTitle(title);
+        var builder = new StringBuilder(baseTitle.Length);
+        var lastWasSpace = true;
+        foreach (var c in baseTitle)
+        {
+            if (c is '\'' or '’' or '`')
+            {
+                // Apostrophes join, not split: "don't" must equal "dont".
+                continue;
+            }
+            if (char.IsLetterOrDigit(c))
+            {
+                builder.Append(char.ToLowerInvariant(c));
+                lastWasSpace = false;
+            }
+            else if (!lastWasSpace)
+            {
+                builder.Append(' ');
+                lastWasSpace = true;
+            }
+        }
+        return builder.ToString().Trim();
     }
 }

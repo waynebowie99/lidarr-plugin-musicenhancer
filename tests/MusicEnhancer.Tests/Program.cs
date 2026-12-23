@@ -533,7 +533,56 @@ try
     settings.EnableExplicitTagging = true;
     var beforeConflict = updates;
     service.EnhanceMetadataForArtist(artist, album, settings.ToFilterOptions());
-    Check(updates == beforeConflict && !AdvisoryTagWriter.HasRating(trackFile.Path), "recording ID conflict prevents metadata changes");
+    Check(updates == beforeConflict && !AdvisoryTagWriter.HasRating(trackFile.Path), "recording ID conflict with mismatched title prevents metadata changes");
+
+    // Same song, stale embedded ID (whole-album pattern): title match
+    // overrides, ID is corrected to Lidarr's and tagging proceeds.
+    trackFile.Path = CopyFixture("flac");
+    using (var audio = TagLib.File.Create(trackFile.Path))
+    {
+        audio.Tag.Title = "Song!";
+        audio.Tag.MusicBrainzTrackId = "a0c9d75c-841e-4e8d-91d4-e20debfbc810";
+        audio.Save();
+    }
+    track.Title = "Song (Clean)";
+    track.Explicit = false;
+    service.EnhanceMetadataForArtist(artist, album, settings.ToFilterOptions());
+    using (var audio = TagLib.File.Create(trackFile.Path))
+    {
+        Check(audio.Tag.MusicBrainzTrackId == "b0c9d75c-841e-4e8d-91d4-e20debfbc810" && AdvisoryTagWriter.HasRating(trackFile.Path),
+            "stale recording ID corrected and tagged when titles match");
+    }
+
+    // Genuinely different embedded title: still skipped, ID untouched.
+    trackFile.Path = CopyFixture("flac");
+    using (var audio = TagLib.File.Create(trackFile.Path))
+    {
+        audio.Tag.Title = "A Different Song";
+        audio.Tag.MusicBrainzTrackId = "a0c9d75c-841e-4e8d-91d4-e20debfbc810";
+        audio.Save();
+    }
+    var beforeMismatch = updates;
+    service.EnhanceMetadataForArtist(artist, album, settings.ToFilterOptions());
+    using (var audio = TagLib.File.Create(trackFile.Path))
+    {
+        Check(updates == beforeMismatch && audio.Tag.MusicBrainzTrackId == "a0c9d75c-841e-4e8d-91d4-e20debfbc810" && !AdvisoryTagWriter.HasRating(trackFile.Path),
+            "recording ID conflict with different embedded title skipped");
+    }
+
+    // No conflict: embedded ID already Lidarr's, tagging proceeds as before.
+    trackFile.Path = CopyFixture("flac");
+    using (var audio = TagLib.File.Create(trackFile.Path))
+    {
+        audio.Tag.Title = "Song";
+        audio.Tag.MusicBrainzTrackId = "b0c9d75c-841e-4e8d-91d4-e20debfbc810";
+        audio.Save();
+    }
+    service.EnhanceMetadataForArtist(artist, album, settings.ToFilterOptions());
+    using (var audio = TagLib.File.Create(trackFile.Path))
+    {
+        Check(audio.Tag.MusicBrainzTrackId == "b0c9d75c-841e-4e8d-91d4-e20debfbc810" && AdvisoryTagWriter.HasRating(trackFile.Path),
+            "matching recording ID tagged unchanged");
+    }
 
     track.ForeignRecordingId = null!;
     track.Title = "Complete Song";

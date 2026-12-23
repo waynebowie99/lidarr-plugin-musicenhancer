@@ -35,4 +35,48 @@ internal static class MusicFileIdentity
         using var audio = TagLib.File.Create(path);
         return !Guid.TryParse(audio.Tag.MusicBrainzTrackId, out var existing) || existing == expected;
     }
+
+    /// <summary>
+    /// Classify the embedded MusicBrainz recording ID against Lidarr's.
+    /// Whole albums often carry IDs from a different release of the same
+    /// songs; when the embedded title still names the same song as the
+    /// Lidarr track (normalized base titles equal), the ID is stale and
+    /// safe to correct. A genuinely different embedded title means the
+    /// file may be a different song and must be left alone.
+    /// </summary>
+    public static RecordingIdState ClassifyRecordingId(string path, Track track)
+    {
+        if (!Guid.TryParse(track.ForeignRecordingId, out var expected)) return RecordingIdState.NoConflict;
+        using var audio = TagLib.File.Create(path);
+        if (!Guid.TryParse(audio.Tag.MusicBrainzTrackId, out var existing) || existing == expected)
+            return RecordingIdState.NoConflict;
+        var embedded = VersionMatcher.NormalizeTitle(audio.Tag.Title);
+        return embedded.Length > 0 && embedded == VersionMatcher.NormalizeTitle(track.Title)
+            ? RecordingIdState.StaleTitleMatch
+            : RecordingIdState.TitleMismatch;
+    }
+
+    /// <summary>
+    /// Rewrite a stale embedded recording ID to Lidarr's, re-checking the
+    /// title match at write time. Returns true only when the file changed.
+    /// </summary>
+    public static bool CorrectStaleRecordingId(string path, Track track, Action? beforeSave = null)
+    {
+        if (!Guid.TryParse(track.ForeignRecordingId, out var expected)) return false;
+        using var audio = TagLib.File.Create(path);
+        if (!Guid.TryParse(audio.Tag.MusicBrainzTrackId, out var existing) || existing == expected) return false;
+        var embedded = VersionMatcher.NormalizeTitle(audio.Tag.Title);
+        if (embedded.Length == 0 || embedded != VersionMatcher.NormalizeTitle(track.Title)) return false;
+        audio.Tag.MusicBrainzTrackId = expected.ToString("D");
+        beforeSave?.Invoke();
+        audio.Save();
+        return true;
+    }
+}
+
+internal enum RecordingIdState
+{
+    NoConflict,
+    StaleTitleMatch,
+    TitleMismatch
 }

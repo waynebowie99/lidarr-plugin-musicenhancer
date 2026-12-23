@@ -5,6 +5,12 @@ All notable changes to the Lidarr Music Enhancer plugin will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the project uses four-component version numbers.
 
+## [1.0.4.1] - 2026-12-23
+
+### Fixed
+- Metadata processing no longer skips whole albums whose embedded MusicBrainz recording IDs come from a different release: when the embedded title names the same song as the Lidarr track (normalized base titles equal), the stale recording ID is corrected to Lidarr's and tagging proceeds. Files whose embedded title is a genuinely different song are still skipped untouched.
+- Log hygiene during startup scans: per-track recording-ID conflicts, clean/explicit conflicts, advisory-inspection and deletion-skip messages, version detections and per-track tagging/lyrics messages now log at Debug. Each album gets at most one Info summary for corrected/skipped recording IDs and one for tagged/lyrics counts; metadata failures aggregate into one Warn per album with details at Debug.
+
 ## [1.0.4.0] - 2026-12-23
 
 ### Added

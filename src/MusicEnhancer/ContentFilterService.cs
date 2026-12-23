@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using NLog;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.Music;
@@ -134,7 +133,7 @@ public class ContentFilterService : IContentFilterService
                         }
                         versionTracks.Add((track, versionInfo.VersionType));
                         excludedTrackIds.Add(track.Id);
-                        _logger.Info("MusicEnhancer: Track '{TrackTitle}' detected as {VersionType} - {Reason}", track.Title, versionInfo.VersionType, versionInfo.Reason);
+                        _logger.Debug("MusicEnhancer: Track '{TrackTitle}' detected as {VersionType} - {Reason}", track.Title, versionInfo.VersionType, versionInfo.Reason);
                     }
                 }
             }
@@ -267,36 +266,7 @@ public class ContentFilterService : IContentFilterService
             Math.Abs(track.Duration - d) <= SingleDurationToleranceMs);
     }
 
-    /// <summary>
-    /// Base title (version qualifiers stripped) reduced to lowercase
-    /// letters/digits with single spaces, so punctuation and casing
-    /// differences do not block a match.
-    /// </summary>
-    internal static string NormalizeTitle(string? title)
-    {
-        var baseTitle = VersionMatcher.BaseTitle(title);
-        var builder = new StringBuilder(baseTitle.Length);
-        var lastWasSpace = true;
-        foreach (var c in baseTitle)
-        {
-            if (c is '\'' or '’' or '`')
-            {
-                // Apostrophes join, not split: "don't" must equal "dont".
-                continue;
-            }
-            if (char.IsLetterOrDigit(c))
-            {
-                builder.Append(char.ToLowerInvariant(c));
-                lastWasSpace = false;
-            }
-            else if (!lastWasSpace)
-            {
-                builder.Append(' ');
-                lastWasSpace = true;
-            }
-        }
-        return builder.ToString().Trim();
-    }
+    internal static string NormalizeTitle(string? title) => VersionMatcher.NormalizeTitle(title);
 
     private bool ShouldFilterVersion(VersionType versionType, MusicEnhancerOptions options)
     {
@@ -328,7 +298,8 @@ public class ContentFilterService : IContentFilterService
                 // when the file is the remix/instrumental. For those two types
                 // the file's own title marker is direct evidence, so it
                 // overrides the ID conflict for filtering/deletion. Metadata
-                // writes keep the strict conflict check.
+                // writes use their own title-match correction (see
+                // MusicFileIdentity.ClassifyRecordingId).
                 if (HasTitleMarkerEvidence(file.Path, track, type))
                 {
                     _logger.Debug("MusicEnhancer: Title marker overrides recording ID conflict for '{0}'", track.Title);
@@ -378,7 +349,7 @@ public class ContentFilterService : IContentFilterService
         }
         catch (Exception ex)
         {
-            _logger.Warn(ex, "MusicEnhancer: Unable to inspect advisory for '{0}'", track.Title);
+            _logger.Debug(ex, "MusicEnhancer: Unable to inspect advisory for '{0}'", track.Title);
             return null;
         }
     }
@@ -414,7 +385,7 @@ public class ContentFilterService : IContentFilterService
         }
         else
         {
-            _logger.Info("MusicEnhancer: Album '{0}' contains unmatched or undownloaded tracks; leaving it monitored. Lidarr does not support individual track monitoring.", album.Title);
+            _logger.Debug("MusicEnhancer: Album '{0}' contains unmatched or undownloaded tracks; leaving it monitored. Lidarr does not support individual track monitoring.", album.Title);
         }
 
         if (!options.DeleteFilesAfterUnmonitor) return;
@@ -435,14 +406,14 @@ public class ContentFilterService : IContentFilterService
             var linkedTracks = _trackService.GetTracksByFileId(track.TrackFileId);
             if (linkedTracks.Count != 1 || linkedTracks[0].Id != track.Id)
             {
-                _logger.Warn("MusicEnhancer: Skipping shared or ambiguous file for track '{0}'", track.Title);
+                _logger.Debug("MusicEnhancer: Skipping shared or ambiguous file for track '{0}'", track.Title);
                 return;
             }
 
             var trackFile = _mediaFileService.Get(track.TrackFileId);
             if (trackFile == null || trackFile.Id != track.TrackFileId || string.IsNullOrWhiteSpace(trackFile.Path))
             {
-                _logger.Warn("MusicEnhancer: No track file found for '{0}'", track.Title);
+                _logger.Debug("MusicEnhancer: No track file found for '{0}'", track.Title);
                 return;
             }
 
@@ -455,7 +426,7 @@ public class ContentFilterService : IContentFilterService
 
             if (!MusicFileIdentity.IsWithinArtistFolder(artist, trackFile.Path))
             {
-                _logger.Warn("MusicEnhancer: Matched file for '{0}' is outside its artist folder; skipping deletion", track.Title);
+                _logger.Debug("MusicEnhancer: Matched file for '{0}' is outside its artist folder; skipping deletion", track.Title);
                 return;
             }
 

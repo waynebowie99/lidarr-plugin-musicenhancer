@@ -81,15 +81,21 @@ public class ContentFilterService : IContentFilterService
                 return excludedTrackIds;
             }
 
-            var versionTracks = new List<Track>();
+            var versionTracks = new List<(Track Track, VersionType Type)>();
 
             foreach (var track in tracksWithFiles)
             {
                 var versionInfo = VersionMatcher.MatchVersion(track);
 
-                // Commentary often consists of very short spoken interludes.
-                if (versionInfo?.VersionType != VersionType.Commentary &&
-                    (track.Duration < options.MinimumTrackDurationMs || track.Duration > options.MaximumTrackDurationMs))
+                // Commentary is often a very short spoken interlude, so it
+                // ignores both duration gates. Remixes and instrumentals are
+                // routinely longer than the original, so they ignore the
+                // maximum gate; the minimum still guards short interludes.
+                var type = versionInfo?.VersionType;
+                var tooShort = track.Duration < options.MinimumTrackDurationMs;
+                var tooLong = track.Duration > options.MaximumTrackDurationMs;
+                if (type != VersionType.Commentary &&
+                    (tooShort || (tooLong && type != VersionType.Remix && type != VersionType.Instrumental)))
                 {
                     continue;
                 }
@@ -98,7 +104,7 @@ public class ContentFilterService : IContentFilterService
                 {
                     if (ShouldFilterVersion(versionInfo.VersionType, options))
                     {
-                        if (!HasCompatibleFile(track)) continue;
+                        if (!HasCompatibleFile(track, versionInfo.VersionType)) continue;
                         if (options.KeepCleanVersions && versionInfo.VersionType != VersionType.Commentary && HasCleanAdvisory(track) != false)
                         {
                             _logger.Debug("MusicEnhancer: Preserving track '{0}' with a clean or unverified advisory", track.Title);
@@ -106,10 +112,10 @@ public class ContentFilterService : IContentFilterService
                         }
                         if (options.VersionFilterAction == VersionFilterAction.Unmonitor && !HasVerifiedVersion(artist, track, versionInfo.VersionType))
                         {
-                            _logger.Warn("MusicEnhancer: File for '{0}' has no matching version marker or recording ID; leaving it unchanged", track.Title);
+                            _logger.Debug("MusicEnhancer: File for '{0}' has no matching version marker or recording ID; leaving it unchanged", track.Title);
                             continue;
                         }
-                        versionTracks.Add(track);
+                        versionTracks.Add((track, versionInfo.VersionType));
                         excludedTrackIds.Add(track.Id);
                         _logger.Info("MusicEnhancer: Track '{TrackTitle}' detected as {VersionType} - {Reason}", track.Title, versionInfo.VersionType, versionInfo.Reason);
                     }
@@ -152,25 +158,62 @@ public class ContentFilterService : IContentFilterService
             VersionType.Demo => options.EnableDemoVersionFiltering,
             VersionType.Clean => !options.KeepCleanVersions,
             VersionType.Commentary => options.EnableCommentaryFiltering,
+            VersionType.Instrumental => options.EnableInstrumentalFiltering,
             _ => false
         };
     }
 
-    private bool HasCompatibleFile(Track track)
+    private bool HasCompatibleFile(Track track, VersionType type)
     {
         if (!Guid.TryParse(track.ForeignRecordingId, out _)) return true;
         try
         {
             var file = _mediaFileService.Get(track.TrackFileId);
-            if (file != null && file.Id == track.TrackFileId && !string.IsNullOrWhiteSpace(file.Path) && System.IO.File.Exists(file.Path) &&
-                MusicFileIdentity.HasNoRecordingIdConflict(file.Path, track)) return true;
+            if (file != null && file.Id == track.TrackFileId && !string.IsNullOrWhiteSpace(file.Path) && System.IO.File.Exists(file.Path))
+            {
+                if (MusicFileIdentity.HasNoRecordingIdConflict(file.Path, track)) return true;
+                // Embedded IDs frequently point at the original recording even
+                // when the file is the remix/instrumental. For those two types
+                // the file's own title marker is direct evidence, so it
+                // overrides the ID conflict for filtering/deletion. Metadata
+                // writes keep the strict conflict check.
+                if (HasTitleMarkerEvidence(file.Path, track, type))
+                {
+                    _logger.Debug("MusicEnhancer: Title marker overrides recording ID conflict for '{0}'", track.Title);
+                    return true;
+                }
+            }
         }
         catch (Exception ex)
         {
-            _logger.Warn(ex, "MusicEnhancer: Unable to verify the recording for '{0}'", track.Title);
+            _logger.Debug(ex, "MusicEnhancer: Unable to verify the recording for '{0}'", track.Title);
         }
-        _logger.Warn("MusicEnhancer: File for '{0}' is missing or has a conflicting recording ID; skipping filter action", track.Title);
+        _logger.Debug("MusicEnhancer: File for '{0}' is missing or has a conflicting recording ID; skipping filter action", track.Title);
         return false;
+    }
+
+    /// <summary>
+    /// True when the file's embedded title carries the same remix/instrumental
+    /// marker as the Lidarr track and both titles name the same base song.
+    /// </summary>
+    private bool HasTitleMarkerEvidence(string path, Track track, VersionType type)
+    {
+        if (type != VersionType.Remix && type != VersionType.Instrumental) return false;
+        try
+        {
+            using var audio = TagLib.File.Create(path);
+            var embedded = audio.Tag.Title;
+            if (string.IsNullOrWhiteSpace(embedded)) return false;
+            if (VersionMatcher.MatchVersion(new Track { Title = embedded })?.VersionType != type) return false;
+            var embeddedBase = VersionMatcher.BaseTitle(embedded);
+            return embeddedBase.Length > 0 &&
+                string.Equals(embeddedBase, VersionMatcher.BaseTitle(track.Title), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            _logger.Debug(ex, "MusicEnhancer: Unable to read embedded title for '{0}'", track.Title);
+            return false;
+        }
     }
 
     private bool? HasCleanAdvisory(Track track)
@@ -197,18 +240,19 @@ public class ContentFilterService : IContentFilterService
             using var audio = TagLib.File.Create(file.Path);
             if (Guid.TryParse(track.ForeignRecordingId, out var expected) &&
                 Guid.TryParse(audio.Tag.MusicBrainzTrackId, out var existing) && expected == existing) return true;
-            return !string.IsNullOrWhiteSpace(audio.Tag.Title) &&
+            if (!string.IsNullOrWhiteSpace(audio.Tag.Title) &&
                 string.Equals(audio.Tag.Title.Trim(), track.Title?.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                VersionMatcher.MatchVersion(new Track { Title = audio.Tag.Title })?.VersionType == type;
+                VersionMatcher.MatchVersion(new Track { Title = audio.Tag.Title })?.VersionType == type) return true;
+            return HasTitleMarkerEvidence(file.Path, track, type);
         }
         catch (Exception ex)
         {
-            _logger.Warn(ex, "MusicEnhancer: Unable to verify version metadata for '{0}'", track.Title);
+            _logger.Debug(ex, "MusicEnhancer: Unable to verify version metadata for '{0}'", track.Title);
             return false;
         }
     }
 
-    private void HandleCleanup(Artist artist, Album album, List<Track> allTracks, List<Track> versionTracks, MusicEnhancerOptions options)
+    private void HandleCleanup(Artist artist, Album album, List<Track> allTracks, List<(Track Track, VersionType Type)> versionTracks, MusicEnhancerOptions options)
     {
         // Never unmonitor an album containing unmatched or undownloaded tracks.
         if (allTracks.Count > 0 && versionTracks.Count == allTracks.Count)
@@ -223,13 +267,13 @@ public class ContentFilterService : IContentFilterService
 
         if (!options.DeleteFilesAfterUnmonitor) return;
 
-        foreach (var track in versionTracks)
+        foreach (var (track, type) in versionTracks)
         {
-            DeleteTrackFile(artist, track);
+            DeleteTrackFile(artist, track, type);
         }
     }
 
-    private void DeleteTrackFile(Artist artist, Track track)
+    private void DeleteTrackFile(Artist artist, Track track, VersionType type)
     {
         try
         {
@@ -247,9 +291,10 @@ public class ContentFilterService : IContentFilterService
                 return;
             }
 
-            if (!System.IO.File.Exists(trackFile.Path) || !MusicFileIdentity.HasNoRecordingIdConflict(trackFile.Path, track))
+            if (!System.IO.File.Exists(trackFile.Path) ||
+                (!MusicFileIdentity.HasNoRecordingIdConflict(trackFile.Path, track) && !HasTitleMarkerEvidence(trackFile.Path, track, type)))
             {
-                _logger.Warn("MusicEnhancer: Matched file for '{0}' is missing or has a conflicting recording ID; skipping deletion", track.Title);
+                _logger.Debug("MusicEnhancer: Matched file for '{0}' is missing or has a conflicting recording ID; skipping deletion", track.Title);
                 return;
             }
 

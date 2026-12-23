@@ -28,6 +28,9 @@ public class MusicEnhancerSettings : IProviderConfig
         EnableEditVersionFiltering = true;
         EnableDemoVersionFiltering = true;
         EnableCommentaryFiltering = true;
+        EnableInstrumentalFiltering = true;
+        ScanUnmonitoredAlbumsOnStartup = true;
+        ProcessOnArtistRescan = true;
         MinimumTrackDurationMs = 30000; // 30 seconds minimum
         MaximumTrackDurationMs = 600000; // 10 minutes maximum
         DeleteFilesAfterUnmonitor = false;
@@ -67,7 +70,7 @@ public class MusicEnhancerSettings : IProviderConfig
     [FieldDefinition(9, Label = "Minimum track duration (ms)", Type = FieldType.Number, HelpText = "Ignore short version tracks, except commentary. Defaults to 30000 ms (30 seconds).")]
     public int MinimumTrackDurationMs { get; set; }
 
-    [FieldDefinition(10, Label = "Maximum track duration (ms)", Type = FieldType.Number, HelpText = "Ignore long version tracks, except commentary. Defaults to 600000 ms (10 minutes).")]
+    [FieldDefinition(10, Label = "Maximum track duration (ms)", Type = FieldType.Number, HelpText = "Ignore long version tracks, except commentary, remixes and instrumentals (often long). Defaults to 600000 ms (10 minutes).")]
     public int MaximumTrackDurationMs { get; set; }
 
     [FieldDefinition(11, Label = "Delete matched track files", Type = FieldType.Checkbox, HelpText = "When action is Unmonitor, also delete individually matched, unshared track files. Off by default for new connections. Existing settings are preserved.")]
@@ -100,7 +103,7 @@ public class MusicEnhancerSettings : IProviderConfig
     [FieldDefinition(20, Label = "Enable commentary filtering", Type = FieldType.Checkbox, HelpText = "Filter commentary tracks (Commentary, Album Commentary, Track Commentary, etc.). On by default.")]
     public bool EnableCommentaryFiltering { get; set; }
 
-    [FieldDefinition(21, Label = "Scan library on startup", Type = FieldType.Checkbox, HelpText = "Run filtering and enabled metadata tagging over existing monitored albums on startup. May take a long time. Off by default.")]
+    [FieldDefinition(21, Label = "Scan library on startup", Type = FieldType.Checkbox, HelpText = "Run filtering and enabled metadata tagging over existing albums of monitored artists on startup. May take a long time. Off by default.")]
     public bool ScanLibraryOnStartup { get; set; }
 
     [FieldDefinition(22, Label = "Look up explicit status online", Type = FieldType.Checkbox, HelpText = "Use MusicBrainz recording IDs and Deezer to look up explicit status without an API key. Sends recording identifiers to these services. Off by default.")]
@@ -126,6 +129,15 @@ public class MusicEnhancerSettings : IProviderConfig
 
     [FieldDefinition(29, Label = "Look up recording metadata online", Type = FieldType.Checkbox, HelpText = "Use MusicBrainz to fill missing recording credits, work, community track tags and recognizable moods. Requires Fill missing library tags. Off by default.")]
     public bool EnableRecordingMetadataLookup { get; set; }
+
+    [FieldDefinition(30, Label = "Enable instrumental filtering", Type = FieldType.Checkbox, HelpText = "Filter titles marked Instrumental, Instrumental Version/Mix/Edit. On by default, including existing connections that predate this setting.")]
+    public bool EnableInstrumentalFiltering { get; set; }
+
+    [FieldDefinition(31, Label = "Scan unmonitored albums on startup", Type = FieldType.Checkbox, HelpText = "Startup scan also processes unmonitored albums of monitored artists, so unwanted versions there are still filtered/tagged. On by default, including existing connections.")]
+    public bool ScanUnmonitoredAlbumsOnStartup { get; set; }
+
+    [FieldDefinition(32, Label = "Process artist after Lidarr rescan", Type = FieldType.Checkbox, HelpText = "Run filtering and enabled metadata tagging after Lidarr rescans an artist, catching files added outside Lidarr imports (e.g. Soulsync). May add work to every rescan. On by default, including existing connections.")]
+    public bool ProcessOnArtistRescan { get; set; }
 
     /// <summary>
     /// Converts settings to a validated MusicEnhancerOptions snapshot.
@@ -157,7 +169,10 @@ public class MusicEnhancerSettings : IProviderConfig
             EnableBpmLookup,
             EnableComposerLookup,
             EnableMoodLookup,
-            EnableRecordingMetadataLookup);
+            EnableRecordingMetadataLookup,
+            EnableInstrumentalFiltering,
+            ScanUnmonitoredAlbumsOnStartup,
+            ProcessOnArtistRescan);
     }
 
     private static HashSet<string> ParseReleaseTypes(string? releaseTypesString)

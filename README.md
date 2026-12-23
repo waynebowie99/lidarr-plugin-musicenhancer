@@ -1,12 +1,12 @@
 # Music Enhancer
 
-A Lidarr plugin that detects selected alternate versions and optionally fills missing audio metadata. It supports Lidarr's plugin framework and runs after release imports or, if enabled, on startup.
+A Lidarr plugin that detects selected alternate versions and optionally fills missing audio metadata. It supports Lidarr's plugin framework and runs after release imports, after Lidarr rescans an artist (default on, catches files added outside Lidarr, e.g. by Soulsync), or, if enabled, on startup.
 
 ## Installation
 
 1. In Lidarr, open **System → Plugins** and install `https://github.com/waynebowie99/lidarr-plugin-musicenhancer`.
 2. Restart Lidarr, then add **Music Enhancer** in **Settings → Connect**.
-3. Check **On Release Import** to process newly imported releases. Optionally enable **Scan library on startup** and restart to process existing monitored artists and albums.
+3. Check **On Release Import** to process newly imported releases. Optionally enable **Scan library on startup** and restart to process existing albums of monitored artists (unmonitored albums included by default).
 
 Lidarr must support plugins. The plugin targets .NET 8 and is built against Lidarr 3.1.6.5079; it has also been smoke-tested against 3.2.1.5196. For a manual install, extract the release ZIP into `/config/plugins/waynebowie99/lidarr-plugin-musicenhancer/` (or the equivalent app-data directory), then restart Lidarr.
 
@@ -19,13 +19,13 @@ With **Unmonitor**:
 - An album is unmonitored only if **every known track is downloaded and matches** an enabled filter. Albums with unmatched or undownloaded tracks remain monitored.
 - Lidarr does **not** support monitoring individual tracks. Mixed albums remain monitored, so Lidarr may download a removed track again.
 - **Delete matched track files** is off by default for new connections. If enabled, only matched, unshared files are deleted via Lidarr's deletion service; unmatched files are never deleted. Existing connections retain their previous saved deletion setting, so check it after updating.
-- Before an unmonitor or delete action, the audio file must be inside the artist folder without a symlink in that path and have either the same version-marked title as Lidarr (ignoring case and surrounding whitespace) or the same MusicBrainz recording ID. Shared files, missing files and conflicting or unverified recordings are skipped. This conservative check can leave some real versions for manual review.
+- Before an unmonitor or delete action, the audio file must be inside the artist folder without a symlink in that path and have either the same version-marked title as Lidarr (ignoring case and surrounding whitespace) or the same MusicBrainz recording ID. For remixes and instrumentals, an embedded title carrying the same marker for the same base song also counts, even when the embedded recording ID points at the original recording (a common tagging pattern); metadata writes still skip conflicting recording IDs. Shared files, missing files and otherwise unverified recordings are skipped.
 
 Back up your library and review the logs before enabling deletion. Deletion may be permanent if Lidarr's recycle bin is not configured. Detection is based on title markers, not audio analysis, and can miss or misclassify unusual titles.
 
-By default, the plugin examines albums and EPs. **Release types to filter** accepts comma-separated `Album`, `EP`, `Single` and `Compilation`. Short tracks are ignored according to the duration settings, except commentary tracks, which are often short.
+By default, the plugin examines albums and EPs. **Release types to filter** accepts comma-separated `Album`, `EP`, `Single` and `Compilation`. Short tracks are ignored according to the duration settings, except commentary tracks, which are often short. Remixes and instrumentals ignore the maximum-duration setting, since they are routinely longer than the original.
 
-Examples include `Song (Remix)`, `Song (Radio Edit)`, `Song (Live at Wembley)`, `Song (Acoustic)`, `Song (Demo)` and `Album Commentary`. Ordinary titles such as `Alive`, `Credit` and `Song (Remastered 2011)` are not treated as versions. **Keep clean versions** defaults on: clean title markers and embedded clean advisory tags are preserved unless commentary is separately identified. If a candidate file's advisory cannot be inspected, it is skipped while this protection is enabled.
+Examples include `Song (Remix)`, `Song (feat. Guest Remix)`, `Song (Instrumental)`, `Song - Instrumental`, `Song (Radio Edit)`, `Song (Live at Wembley)`, `Song (Acoustic)`, `Song (Demo)` and `Album Commentary`. Instrumental filtering is on by default; ordinary titles containing "instrumental" mid-title are not matched. Ordinary titles such as `Alive`, `Credit` and `Song (Remastered 2011)` are not treated as versions. **Keep clean versions** defaults on: clean title markers and embedded clean advisory tags are preserved unless commentary is separately identified. If a candidate file's advisory cannot be inspected, it is skipped while this protection is enabled.
 
 ## Metadata
 
@@ -48,17 +48,9 @@ The optional online lookups send recording IDs, ISRCs or track details to the na
 
 Symfonium supports more fields than these sources expose. Personal ratings, favorites, comments and other user-defined values are never invented or changed. Style, occasion, track language, movement details and many other fields are not automatically populated without a reliable source.
 
-### Jellyfin and Symfonium
+### Navidrome
 
-After processing, refresh the Jellyfin music library and sync the provider in Symfonium. Symfonium's [provider feature matrix](https://docs.symfonium.app/wiki/providers/supported-features-by-media-providers/) lists Jellyfin support for multiple artists and genres, but not dedicated composer, BPM, album mood or style fields. Writing a file tag alone does not guarantee it appears through Jellyfin.
-
-The third-party [Jellyfin MusicTags plugin](https://github.com/jyourstone/jellyfin-musictags-plugin) can expose selected file fields as **generic Jellyfin tags**, which are not necessarily dedicated Symfonium fields. For example:
-
-```text
-GENRE,MOOD,BPM,COMPOSER,STYLE,LANGUAGE,ITUNESADVISORY,ADVISORY,TRACK_TAGS,WORK,CONTENTGROUP,RELEASETYPE,RELEASESTATUS,RELEASECOUNTRY,COUNTRY,ALBUMVERSION,MEDIA,MEDIATYPE,DISCSUBTITLE,SETSUBTITLE,ORIGINALDATE,COMPILATION,LABEL,PUBLISHER,KEY
-```
-
-Set its value delimiter to `;` initially and leave overwrite/cleanup options disabled until you have reviewed the results. A separate SMB or WebDAV provider in Symfonium uses its own file-tag parser and may expose more fields. Partially populated MusicBrainz IDs can split albums in file providers; review Symfonium's parser settings if needed.
+Navidrome organizes its library entirely from file tags and imports a predefined tag set by default; other tags are ignored unless defined as custom tags in its configuration file, followed by a full scan. Standard fields written here (title, artist, album, album artist, genres, track/disc, dates, compilation, MusicBrainz IDs) are read directly. Explicit/clean uses `ITUNESADVISORY` (MP3/FLAC/OGG/Opus) or `rtng` (MP4); whether it displays depends on Navidrome version and client support for the explicit status. Mood, BPM, composer, work and track tags may need custom-tag configuration to surface. After processing, trigger a Navidrome scan (full scan after tag-config changes) so changed files are re-read.
 
 ## Development
 

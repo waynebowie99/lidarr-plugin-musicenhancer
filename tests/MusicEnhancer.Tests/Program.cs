@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using NLog;
 using NzbDrone.Core.MediaFiles;
+using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Core.Music;
 using NzbDrone.Core.Notifications;
 using NzbDrone.Core.Lifecycle;
@@ -169,9 +170,12 @@ try
         Check(audio.Tag.FirstGenre == "My Genre" && audio.Tag.FirstComposer == "My Composer" && audio.Tag.BeatsPerMinute == 99 && audio.Tag.Lyrics == "My existing lyrics", "existing genre, credits, tempo and lyrics preserved");
     }
 
-    foreach (var title in new[] { "Alive", "Deliver Me", "Credit", "Flip", "Song - Live and Let Die", "Song (Remastered 2011)", "Song (Original Version)", "Cleanin' Out My Closet" })
+    foreach (var title in new[] { "Alive", "Deliver Me", "Credit", "Flip", "Song - Live and Let Die", "Song (Remastered 2011)", "Song (Original Version)", "Cleanin' Out My Closet", "Instrumental Beats", "Song About Instrumentals", "Song (Instrumental Break)", "The Instrumental Song" })
         Check(VersionMatcher.MatchVersion(new Track { Title = title }) == null, $"ordinary title not filtered: {title}");
-    foreach (var (title, type) in new[] { ("Song (Radio Edit)", VersionType.Edit), ("Song (Clean Edit)", VersionType.Clean), ("Song (Live at Wembley)", VersionType.Live), ("Song - Remix", VersionType.Remix), ("Album Commentary", VersionType.Commentary), ("Song (Extended Mix)", VersionType.Version) })
+    foreach (var (title, type) in new[] { ("Song (Radio Edit)", VersionType.Edit), ("Song (Clean Edit)", VersionType.Clean), ("Song (Live at Wembley)", VersionType.Live), ("Song - Remix", VersionType.Remix), ("Album Commentary", VersionType.Commentary), ("Song (Extended Mix)", VersionType.Version),
+        ("Song (Instrumental)", VersionType.Instrumental), ("Song [Instrumental]", VersionType.Instrumental), ("Song - Instrumental", VersionType.Instrumental), ("Song Instrumental", VersionType.Instrumental),
+        ("Song (Instrumental Version)", VersionType.Instrumental), ("Song (Instrumental Mix)", VersionType.Instrumental), ("Song (Instrumental Edit)", VersionType.Instrumental), ("Song Instrumental Version", VersionType.Instrumental),
+        ("Song (feat. Guest Remix)", VersionType.Remix), ("Song (Remixed by Guest)", VersionType.Remix), ("Song Remixed by Guest", VersionType.Remix), ("Song (Guest Remix)", VersionType.Remix) })
         Check(VersionMatcher.MatchVersion(new Track { Title = title })?.VersionType == type, $"version marker detected: {title}");
 
     var filterTracks = new List<Track>
@@ -207,6 +211,7 @@ try
     Check(!filterSettings.DeleteFilesAfterUnmonitor, "file deletion defaults off for new settings");
     var oldSettings = System.Text.Json.JsonSerializer.Deserialize<MusicEnhancerSettings>("{\"DeleteFilesAfterUnmonitor\":true,\"DiscogsApiSecret\":\"saved-value\"}")!;
     Check(oldSettings.DeleteFilesAfterUnmonitor && oldSettings.DiscogsApiSecret == "saved-value" && !oldSettings.EnableRecordingMetadataLookup, "existing settings and legacy secret retained");
+    Check(oldSettings.EnableInstrumentalFiltering && oldSettings.ScanUnmonitoredAlbumsOnStartup && oldSettings.ProcessOnArtistRescan, "new default-on settings apply to existing connections missing the fields");
     var reviewCandidates = filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
     Check(reviewCandidates.SetEquals(new[] { 1, 2, 3 }), "filter returns only selected unwanted track IDs");
     Check(deleted.Count == 0 && unmonitored == 0, "flag-only never deletes or unmonitors");
@@ -283,13 +288,48 @@ try
     compilation.SecondaryTypes.Add(SecondaryAlbumType.Compilation);
     filter.FilterContentForArtist(filterArtist, compilation, filterSettings.ToFilterOptions());
     Check(deleted.SequenceEqual(new[] { 106 }) && unmonitored == 4, "secondary compilation type can be selected");
+    deleted.Clear();
+    filterSettings.ReleaseTypesToFilter = "Album, EP";
+    // Long remix whose embedded recording ID points at the original: title
+    // marker evidence overrides the conflict, and remixes ignore max duration.
+    filterTracks.Clear();
+    filterTracks.Add(new Track { Id = 20, TrackFileId = 120, Title = "Song (Remix)", Duration = 900000, ForeignRecordingId = "b0c9d75c-841e-4e8d-91d4-e20debfbc810" });
+    filterPaths[120] = TrackFixture("Song - Guest Remix");
+    using (var audio = TagLib.File.Create(filterPaths[120]))
+    {
+        audio.Tag.MusicBrainzTrackId = "a0c9d75c-841e-4e8d-91d4-e20debfbc810";
+        audio.Save();
+    }
+    filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
+    Check(deleted.SequenceEqual(new[] { 120 }), "long remix deleted despite recording ID conflict via title marker evidence");
+    deleted.Clear();
+    // Same conflict, but embedded title names a different song: no override.
+    filterPaths[120] = TrackFixture("Other Song (Remix)");
+    using (var audio = TagLib.File.Create(filterPaths[120]))
+    {
+        audio.Tag.MusicBrainzTrackId = "a0c9d75c-841e-4e8d-91d4-e20debfbc810";
+        audio.Save();
+    }
+    filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
+    Check(deleted.Count == 0, "remix marker on a different base title does not override recording ID conflict");
+    // Instrumental filtering end to end.
+    filterTracks.Clear();
+    filterTracks.Add(new Track { Id = 21, TrackFileId = 121, Title = "Song (Instrumental)", Duration = 180000 });
+    filterPaths[121] = TrackFixture("Song (Instrumental)");
+    filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
+    Check(deleted.SequenceEqual(new[] { 121 }), "instrumental track deleted when filtering enabled");
+    deleted.Clear();
+    filterSettings.EnableInstrumentalFiltering = false;
+    filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
+    Check(deleted.Count == 0, "instrumental track kept when filtering disabled");
+    filterSettings.EnableInstrumentalFiltering = true;
 
     var startupDefinitions = new List<NotificationDefinition>
     {
         new() { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings() },
         new() { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings { ScanLibraryOnStartup = true } }
     };
-    var startupAlbums = new List<Album> { new() { Id = 10, Monitored = true }, new() { Id = 11, Monitored = true } };
+    var startupAlbums = new List<Album> { new() { Id = 10, Monitored = true }, new() { Id = 11, Monitored = true }, new() { Id = 12, Monitored = false } };
     var startupFilterCount = 0;
     var startupMetadataCount = 0;
     var factory = Stub<INotificationFactory>.Create((method, args) => method.Name == "All" ? startupDefinitions : throw new Exception(method.Name));
@@ -299,10 +339,14 @@ try
     var startupMetadata = Stub<IMetadataEnhancerService>.Create((method, args) => StartupMetadata());
     var startup = new MusicEnhancerStartupService(startupArtists, startupAlbumService, startupFilter, startupMetadata, factory, LogManager.GetCurrentClassLogger());
     startup.HandleAsync(new ApplicationStartedEvent());
-    Check(startupFilterCount == 2 && startupMetadataCount == 1, "startup selects enabled connection and continues after an album error");
+    Check(startupFilterCount == 3 && startupMetadataCount == 2, "startup selects enabled connection, includes unmonitored albums and continues after an album error");
     startupDefinitions.Add(new NotificationDefinition { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings { ScanLibraryOnStartup = true } });
     startup.HandleAsync(new ApplicationStartedEvent());
-    Check(startupFilterCount == 2, "startup refuses conflicting enabled connections");
+    Check(startupFilterCount == 3, "startup refuses conflicting enabled connections");
+    startupDefinitions.Clear();
+    startupDefinitions.Add(new NotificationDefinition { Implementation = "MusicEnhancer", Settings = new MusicEnhancerSettings() });
+    startup.HandleAsync(new ArtistScannedEvent(new Artist { Monitored = false }));
+    Check(startupFilterCount == 6 && startupMetadataCount == 4, "artist rescan processes monitored and unmonitored albums");
 
     var filePath = CopyFixture("flac");
     var track = new Track { Id = 7, TrackFileId = 12, Title = "Song", Explicit = true };

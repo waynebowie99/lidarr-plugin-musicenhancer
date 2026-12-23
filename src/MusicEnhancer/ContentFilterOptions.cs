@@ -30,7 +30,8 @@ public enum VersionType
     Acoustic,
     Demo,
     Clean,
-    Commentary
+    Commentary,
+    Instrumental
 }
 
 /// <summary>
@@ -47,6 +48,9 @@ public class MusicEnhancerOptions
     public bool EnableEditVersionFiltering { get; }
     public bool EnableDemoVersionFiltering { get; }
     public bool EnableCommentaryFiltering { get; }
+    public bool EnableInstrumentalFiltering { get; }
+    public bool ScanUnmonitoredAlbumsOnStartup { get; }
+    public bool ProcessOnArtistRescan { get; }
     public int MinimumTrackDurationMs { get; }
     public int MaximumTrackDurationMs { get; }
     public bool DeleteFilesAfterUnmonitor { get; }
@@ -87,7 +91,10 @@ public class MusicEnhancerOptions
         bool enableBpmLookup = false,
         bool enableComposerLookup = false,
         bool enableMoodLookup = false,
-        bool enableRecordingMetadataLookup = false)
+        bool enableRecordingMetadataLookup = false,
+        bool enableInstrumentalFiltering = true,
+        bool scanUnmonitoredAlbumsOnStartup = true,
+        bool processOnArtistRescan = true)
     {
         ReleaseTypesToFilter = releaseTypesToFilter ?? new HashSet<string>();
         VersionFilterAction = versionFilterAction;
@@ -111,6 +118,9 @@ public class MusicEnhancerOptions
         EnableComposerLookup = enableComposerLookup;
         EnableMoodLookup = enableMoodLookup;
         EnableRecordingMetadataLookup = enableRecordingMetadataLookup;
+        EnableInstrumentalFiltering = enableInstrumentalFiltering;
+        ScanUnmonitoredAlbumsOnStartup = scanUnmonitoredAlbumsOnStartup;
+        ProcessOnArtistRescan = processOnArtistRescan;
         KeepCleanVersions = keepCleanVersions;
         LastFmApiKey = lastFmApiKey;
     }

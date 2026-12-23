@@ -3,6 +3,7 @@ using System.Linq;
 using NLog;
 using NzbDrone.Core.Lifecycle;
 using NzbDrone.Core.Messaging.Events;
+using NzbDrone.Core.MediaFiles.Events;
 using NzbDrone.Core.Music;
 using NzbDrone.Core.Notifications;
 
@@ -10,9 +11,11 @@ namespace NzbDrone.Core.Plugins;
 
 /// <summary>
 /// Runs a one-off scan of the existing library when Lidarr starts, if the
-/// Music Enhancer connection has "Scan library on startup" enabled.
+/// Music Enhancer connection has "Scan library on startup" enabled, and
+/// processes an artist after Lidarr rescans it (catching files added outside
+/// Lidarr imports, e.g. by Soulsync) if that setting is enabled.
 /// </summary>
-public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
+public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>, IHandleAsync<ArtistScannedEvent>
 {
     private readonly IArtistService _artistService;
     private readonly IAlbumService _albumService;
@@ -37,26 +40,53 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public void HandleAsync(ApplicationStartedEvent message)
+    private MusicEnhancerSettings? SingleEnabledSettings(Func<MusicEnhancerSettings, bool> enabled, string feature)
     {
         var definitions = _notificationFactory.All()
             .Where(d => string.Equals(d.Implementation, nameof(MusicEnhancer), StringComparison.OrdinalIgnoreCase) &&
-                        d.Settings is MusicEnhancerSettings { ScanLibraryOnStartup: true })
+                        d.Settings is MusicEnhancerSettings settings && enabled(settings))
             .ToList();
 
         if (definitions.Count == 0)
         {
-            _logger.Debug("MusicEnhancer: No connection has startup scanning enabled");
-            return;
+            _logger.Debug("MusicEnhancer: No connection has {0} enabled", feature);
+            return null;
         }
 
         if (definitions.Count > 1)
         {
-            _logger.Warn("MusicEnhancer: Multiple connections have startup scanning enabled; skipping to avoid conflicting settings. Enable it on only one connection.");
-            return;
+            _logger.Warn("MusicEnhancer: Multiple connections have {0} enabled; skipping to avoid conflicting settings. Enable it on only one connection.", feature);
+            return null;
         }
 
-        var settings = (MusicEnhancerSettings)definitions[0].Settings;
+        return (MusicEnhancerSettings)definitions[0].Settings;
+    }
+
+    public void HandleAsync(ArtistScannedEvent message)
+    {
+        var settings = SingleEnabledSettings(s => s.ProcessOnArtistRescan, "rescan processing");
+        if (settings == null || message.Artist == null) return;
+
+        var options = settings.ToFilterOptions();
+        foreach (var album in _albumService.GetAlbumsByArtist(message.Artist.Id)
+                     .Where(a => a.Monitored || settings.ScanUnmonitoredAlbumsOnStartup))
+        {
+            try
+            {
+                var filteredTrackIds = _contentFilterService.FilterContentForArtist(message.Artist, album, options);
+                _metadataEnhancerService.EnhanceMetadataForArtist(message.Artist, album, options, filteredTrackIds);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error(ex, "MusicEnhancer: Rescan processing failed for album '{0}'", album.Title);
+            }
+        }
+    }
+
+    public void HandleAsync(ApplicationStartedEvent message)
+    {
+        var settings = SingleEnabledSettings(s => s.ScanLibraryOnStartup, "startup scanning");
+        if (settings == null) return;
         var options = settings.ToFilterOptions();
         var artistsScanned = 0;
         var albumsScanned = 0;
@@ -76,7 +106,7 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
 
                 try
                 {
-                    foreach (var album in _albumService.GetAlbumsByArtist(artist.Id).Where(a => a.Monitored))
+                    foreach (var album in _albumService.GetAlbumsByArtist(artist.Id).Where(a => a.Monitored || settings.ScanUnmonitoredAlbumsOnStartup))
                     {
                         try
                         {

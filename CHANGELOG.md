@@ -5,6 +5,16 @@ All notable changes to the Lidarr Music Enhancer plugin will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the project uses four-component version numbers.
 
+## [1.0.3.0] - 2026-12-23
+
+### Fixed
+- Instrumental tracks are now a filter type (`(Instrumental)`, `[Instrumental]`, `- Instrumental`, trailing `Instrumental`, `Instrumental Version/Mix/Edit`), on by default including existing connections. Ordinary titles containing "instrumental" mid-title are not matched.
+- Remix detection also covers `(feat. X Remix)` and `Remixed by X` markers.
+- For remixes and instrumentals, the file's own embedded title marker (same type, same base song) now overrides a conflicting embedded MusicBrainz recording ID for filtering/deletion; embedded IDs often point at the original recording. Metadata writes keep the strict conflict check. Conflict skips log at Debug instead of flooding Warn.
+- Remixes and instrumentals ignore the maximum-duration gate (they are routinely longer than the original); the minimum gate still applies.
+- Startup scan includes unmonitored albums of monitored artists by default (new setting).
+- New default-on setting processes an artist after Lidarr rescans it, catching files added outside Lidarr imports (e.g. Soulsync).
+
 ## [1.0.2.1] - 2026-11-17
 
 ### Performance

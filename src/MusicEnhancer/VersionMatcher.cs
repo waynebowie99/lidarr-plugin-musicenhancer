@@ -13,7 +13,7 @@ public static class VersionMatcher
     private static readonly Regex Commentary = new(@"\bcommentary\s*$", Options);
     private static readonly Regex Original = new(@"^\s*original\s+(?:version|mix)\s*$", Options);
     private static readonly Regex Qualifiers = new(@"\((?<marker>[^()]*)\)|\[(?<marker>[^\[\]]*)\]|\s[-–—]\s*(?<marker>[^\[\]()]*)$", Options);
-    private static readonly Regex Suffix = new(@"\s+(?<marker>(?:radio|album|single|extended|club|instrumental)\s+edit|(?:extended|alternative|alternate|short|single|album|live|acoustic|demo)\s+version|extended\s+mix|live\s+(?:at|from)\s+.+|remix|bootleg|mashup|rework|unplugged)\s*$", Options);
+    private static readonly Regex Suffix = new(@"\s+(?<marker>(?:radio|album|single|extended|club|instrumental)\s+edit|(?:extended|alternative|alternate|short|single|album|live|acoustic|demo|instrumental)\s+version|instrumental\s+mix|extended\s+mix|live\s+(?:at|from)\s+.+|remixed\s+by\s+.+|remix|instrumental|bootleg|mashup|rework|unplugged)\s*$", Options);
 
     private static readonly Regex[] CleanPatterns =
     {
@@ -25,7 +25,9 @@ public static class VersionMatcher
 
     private static readonly (VersionType Type, Regex Pattern)[] VersionPatterns =
     {
-        (VersionType.Remix, new Regex(@"\b(?:remix|bootleg|reinterpretation|rework|flip|mashup|remake)\b", Options)),
+        // Instrumental first so "instrumental edit/version" is not claimed by Edit/Version.
+        (VersionType.Instrumental, new Regex(@"(?:^|\s)instrumental(?:\s+(?:version|mix|edit))?\s*$", Options)),
+        (VersionType.Remix, new Regex(@"\b(?:remix|remixed|bootleg|reinterpretation|rework|flip|mashup|remake)\b", Options)),
         (VersionType.Edit, new Regex(@"\bedit\b", Options)),
         (VersionType.Live, new Regex(@"^live(?:\s+(?:at|from|in|on|version|recording|performance)\b.*)?$", Options)),
         (VersionType.Acoustic, new Regex(@"^(?:acoustic|unplugged)(?:\s+(?:version|mix|performance|session|live)\b.*)?$", Options)),
@@ -64,5 +66,19 @@ public static class VersionMatcher
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Title with qualifier groups, trailing dash markers and trailing version
+    /// suffixes removed, for comparing whether two titles name the same song.
+    /// </summary>
+    public static string BaseTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return string.Empty;
+        var result = Regex.Replace(title.Trim(), @"\([^()]*\)|\[[^\[\]]*\]", " ");
+        result = Regex.Replace(result, @"\s[-–—]\s*[^\[\]()]*$", " ");
+        var suffix = Suffix.Match(result);
+        if (suffix.Success) result = result[..suffix.Index];
+        return Regex.Replace(result, @"\s+", " ").Trim().Trim('-', '–', '—').Trim();
     }
 }

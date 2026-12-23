@@ -64,8 +64,9 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         files: |
-          release/Lidarr.Plugin.MusicEnhancer.net8.0.zip
-          release/Lidarr.Plugin.MusicEnhancer.net10.0.zip
+          release/**/Lidarr.Plugin.MusicEnhancer.net8.0.zip
+          release/**/Lidarr.Plugin.MusicEnhancer.net10.0.zip
         generate_release_notes: true
+        fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

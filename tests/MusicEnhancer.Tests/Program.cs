@@ -244,6 +244,14 @@ try
     filter.FilterContentForArtist(filterArtist, new Album { Id = 4 }, filterSettings.ToFilterOptions());
     Check(deleted.SequenceEqual(new[] { 106 }) && unmonitored == 1, "all-matched album can be unmonitored");
     deleted.Clear();
+    filterTracks[0].Title = "Lodestone";
+    filterTracks[0].Duration = 22000;
+    filterPaths[106] = TrackFixture("Lodestone");
+    filter.FilterContentForArtist(filterArtist, new Album { Id = 4, Title = "Hollow Knight Silksong (Official Soundtrack)" }, filterSettings.ToFilterOptions());
+    Check(deleted.Count == 0, "soundtrack short cue exempt from non-music filtering");
+    filterTracks[0].Title = "Commentary";
+    filterTracks[0].Duration = 1000;
+    filterPaths[106] = TrackFixture("Commentary");
     using (var audio = TagLib.File.Create(filterPaths[106]))
     {
         audio.Tag.MusicBrainzTrackId = "a0c9d75c-841e-4e8d-91d4-e20debfbc810";

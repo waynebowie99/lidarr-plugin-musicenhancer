@@ -99,9 +99,13 @@ public class ContentFilterService : IContentFilterService
 
             var versionTracks = new List<(Track Track, VersionType Type)>();
 
+            // Soundtrack cues are legitimately short / titled interlude etc.
+            var isSoundtrack = importedAlbum.SecondaryTypes?.Any(t => string.Equals(t.Name, "Soundtrack", StringComparison.OrdinalIgnoreCase)) == true ||
+                (importedAlbum.Title?.Contains("soundtrack", StringComparison.OrdinalIgnoreCase) ?? false);
             foreach (var track in tracksWithFiles)
             {
                 var versionInfo = VersionMatcher.MatchVersion(track);
+                if (isSoundtrack && versionInfo?.VersionType == VersionType.NonMusic) continue;
 
                 // Commentary is often a very short spoken interlude, so it
                 // ignores both duration gates. Remixes and instrumentals are

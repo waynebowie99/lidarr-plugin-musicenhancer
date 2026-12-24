@@ -178,7 +178,9 @@ try
         ("Song (Intro)", VersionType.NonMusic), ("\"Caterpillars 1st\" (intro)", VersionType.NonMusic), ("Song - Interlude", VersionType.NonMusic), ("Skit", VersionType.NonMusic), ("\"Avril's Cut\" Behind The Scenes Featurette", VersionType.NonMusic), ("Song (feat. Guest Remix)", VersionType.Remix), ("Song (Remixed by Guest)", VersionType.Remix), ("Song Remixed by Guest", VersionType.Remix), ("Song (Guest Remix)", VersionType.Remix) })
         Check(VersionMatcher.MatchVersion(new Track { Title = title })?.VersionType == type, $"version marker detected: {title}");
 
-    Check(VersionMatcher.MatchVersion(new Track { Title = "!!!!!!!", Duration = 14000 })?.VersionType == VersionType.NonMusic, "short punctuation-only spoken intro detected");
+    Check(VersionMatcher.MatchVersion(new Track { Title = "!!!!!!!", Duration = 14000 })?.VersionType == VersionType.NonMusic, "short spoken intro detected");
+    Check(VersionMatcher.MatchVersion(new Track { Title = "Short Song", Duration = 29000 })?.VersionType == VersionType.NonMusic, "any track under 30s filtered");
+    Check(VersionMatcher.MatchVersion(new Track { Title = "Short Song", Duration = 30000 }) == null, "30s track kept");
     Check(VersionMatcher.MatchVersion(new Track { Title = "!!!!!!!", Duration = 180000 }) == null, "long punctuation title not filtered");
     Check(new MusicEnhancerSettings().EnableNonMusicFiltering, "non-music filtering defaults on");
     var filterTracks = new List<Track>

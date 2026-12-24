@@ -65,11 +65,11 @@ public static class VersionMatcher
         {
             return new VersionMatchResult(VersionType.NonMusic, "Detected intro/interlude/skit/featurette marker");
         }
-        // Very short punctuation-only titles (e.g. "!!!!!!!", 14s) are
-        // spoken intros/interludes, not songs.
-        if (track.Duration > 0 && track.Duration < 30000 && !title.Any(char.IsLetterOrDigit))
+        // All very short tracks (<30s) are treated as intros/interludes/
+        // spoken bits, whatever the title (e.g. "!!!!!!!", 14s).
+        if (track.Duration > 0 && track.Duration < 30000)
         {
-            return new VersionMatchResult(VersionType.NonMusic, "Very short punctuation-only title");
+            return new VersionMatchResult(VersionType.NonMusic, "Track under 30 seconds");
         }
         if (CleanPatterns.Any(pattern => pattern.IsMatch(title)))
         {

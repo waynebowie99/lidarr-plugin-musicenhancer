@@ -32,6 +32,7 @@ public class MusicEnhancerSettings : IProviderConfig
         ScanUnmonitoredAlbumsOnStartup = true;
         ProcessOnArtistRescan = true;
         CleanUpRedundantSingles = true;
+        EnableNonMusicFiltering = true;
         MinimumTrackDurationMs = 30000; // 30 seconds minimum
         MaximumTrackDurationMs = 600000; // 10 minutes maximum
         DeleteFilesAfterUnmonitor = false;
@@ -143,6 +144,9 @@ public class MusicEnhancerSettings : IProviderConfig
     [FieldDefinition(33, Label = "Clean up redundant singles", Type = FieldType.Checkbox, HelpText = "Unmonitor a monitored single when every track on it is already on a monitored album or EP by the same artist (same base title, duration within 3 seconds). Singles with any exclusive track are kept. Follows the version filter action above; files are deleted only if Delete matched track files is on. On by default, including existing connections.")]
     public bool CleanUpRedundantSingles { get; set; }
 
+    [FieldDefinition(34, Label = "Enable intro/interlude/skit filtering", Type = FieldType.Checkbox, HelpText = "Filter non-music tracks: Intro, Interlude, Skit, Outro, Featurette, Behind the Scenes, spoken word, and very short (<30s) punctuation-only titles. On by default, including existing connections.")]
+    public bool EnableNonMusicFiltering { get; set; }
+
     /// <summary>
     /// Converts settings to a validated MusicEnhancerOptions snapshot.
     /// </summary>
@@ -177,7 +181,8 @@ public class MusicEnhancerSettings : IProviderConfig
             EnableInstrumentalFiltering,
             ScanUnmonitoredAlbumsOnStartup,
             ProcessOnArtistRescan,
-            CleanUpRedundantSingles);
+            CleanUpRedundantSingles,
+            EnableNonMusicFiltering);
     }
 
     private static HashSet<string> ParseReleaseTypes(string? releaseTypesString)

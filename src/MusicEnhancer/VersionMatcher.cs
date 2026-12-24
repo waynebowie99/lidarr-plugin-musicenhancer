@@ -12,6 +12,7 @@ public static class VersionMatcher
 {
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
     private static readonly Regex Commentary = new(@"\bcommentary\s*$", Options);
+    private static readonly Regex NonMusic = new(@"\b(?:intro|interlude|skit|outro|featurette|behind[\s-]+the[\s-]+scenes|spoken[\s-]+word)\b", Options);
     private static readonly Regex Original = new(@"^\s*original\s+(?:version|mix)\s*$", Options);
     private static readonly Regex Qualifiers = new(@"\((?<marker>[^()]*)\)|\[(?<marker>[^\[\]]*)\]|\s[-–—]\s*(?<marker>[^\[\]()]*)$", Options);
     private static readonly Regex Suffix = new(@"\s+(?<marker>(?:radio|album|single|extended|club|instrumental)\s+edit|(?:extended|alternative|alternate|short|single|album|live|acoustic|demo|instrumental)\s+version|instrumental\s+mix|extended\s+mix|live\s+(?:at|from)\s+.+|remixed\s+by\s+.+|remix|instrumental|bootleg|mashup|rework|unplugged)\s*$", Options);
@@ -53,6 +54,22 @@ public static class VersionMatcher
         if (Commentary.IsMatch(title) || markers.Any(marker => Commentary.IsMatch(marker)))
         {
             return new VersionMatchResult(VersionType.Commentary, "Detected commentary marker");
+        }
+        // Non-music: marker as qualifier/suffix or anywhere for featurette/
+        // behind-the-scenes. Plain song titles merely containing e.g.
+        // "Intro" mid-title are not matched unless it is a qualifier or
+        // trailing word.
+        if (markers.Any(marker => NonMusic.IsMatch(marker)) ||
+            Regex.IsMatch(title, @"\b(?:intro|interlude|skit|outro)\s*$", Options) ||
+            Regex.IsMatch(title, @"\b(?:featurette|behind[\s-]+the[\s-]+scenes|spoken[\s-]+word)\b", Options))
+        {
+            return new VersionMatchResult(VersionType.NonMusic, "Detected intro/interlude/skit/featurette marker");
+        }
+        // Very short punctuation-only titles (e.g. "!!!!!!!", 14s) are
+        // spoken intros/interludes, not songs.
+        if (track.Duration > 0 && track.Duration < 30000 && !title.Any(char.IsLetterOrDigit))
+        {
+            return new VersionMatchResult(VersionType.NonMusic, "Very short punctuation-only title");
         }
         if (CleanPatterns.Any(pattern => pattern.IsMatch(title)))
         {

@@ -31,7 +31,8 @@ public enum VersionType
     Demo,
     Clean,
     Commentary,
-    Instrumental
+    Instrumental,
+    NonMusic
 }
 
 /// <summary>
@@ -52,6 +53,7 @@ public class MusicEnhancerOptions
     public bool ScanUnmonitoredAlbumsOnStartup { get; }
     public bool ProcessOnArtistRescan { get; }
     public bool CleanUpRedundantSingles { get; }
+    public bool EnableNonMusicFiltering { get; }
     public int MinimumTrackDurationMs { get; }
     public int MaximumTrackDurationMs { get; }
     public bool DeleteFilesAfterUnmonitor { get; }
@@ -96,7 +98,8 @@ public class MusicEnhancerOptions
         bool enableInstrumentalFiltering = true,
         bool scanUnmonitoredAlbumsOnStartup = true,
         bool processOnArtistRescan = true,
-        bool cleanUpRedundantSingles = true)
+        bool cleanUpRedundantSingles = true,
+        bool enableNonMusicFiltering = true)
     {
         ReleaseTypesToFilter = releaseTypesToFilter ?? new HashSet<string>();
         VersionFilterAction = versionFilterAction;
@@ -124,6 +127,7 @@ public class MusicEnhancerOptions
         ScanUnmonitoredAlbumsOnStartup = scanUnmonitoredAlbumsOnStartup;
         ProcessOnArtistRescan = processOnArtistRescan;
         CleanUpRedundantSingles = cleanUpRedundantSingles;
+        EnableNonMusicFiltering = enableNonMusicFiltering;
         KeepCleanVersions = keepCleanVersions;
         LastFmApiKey = lastFmApiKey;
     }

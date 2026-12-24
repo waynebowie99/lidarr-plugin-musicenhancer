@@ -170,14 +170,17 @@ try
         Check(audio.Tag.FirstGenre == "My Genre" && audio.Tag.FirstComposer == "My Composer" && audio.Tag.BeatsPerMinute == 99 && audio.Tag.Lyrics == "My existing lyrics", "existing genre, credits, tempo and lyrics preserved");
     }
 
-    foreach (var title in new[] { "Alive", "Deliver Me", "Credit", "Flip", "Song - Live and Let Die", "Song (Remastered 2011)", "Song (Original Version)", "Cleanin' Out My Closet", "Instrumental Beats", "Song About Instrumentals", "Song (Instrumental Break)", "The Instrumental Song" })
+    foreach (var title in new[] { "Alive", "Deliver Me", "Credit", "Flip", "Song - Live and Let Die", "Song (Remastered 2011)", "Song (Original Version)", "Cleanin' Out My Closet", "Introduction", "Interlude in Blue", "Skitzo", "Instrumental Beats", "Song About Instrumentals", "Song (Instrumental Break)", "The Instrumental Song" })
         Check(VersionMatcher.MatchVersion(new Track { Title = title }) == null, $"ordinary title not filtered: {title}");
     foreach (var (title, type) in new[] { ("Song (Radio Edit)", VersionType.Edit), ("Song (Clean Edit)", VersionType.Clean), ("Song (Live at Wembley)", VersionType.Live), ("Song - Remix", VersionType.Remix), ("Album Commentary", VersionType.Commentary), ("Song (Extended Mix)", VersionType.Version),
         ("Song (Instrumental)", VersionType.Instrumental), ("Song [Instrumental]", VersionType.Instrumental), ("Song - Instrumental", VersionType.Instrumental), ("Song Instrumental", VersionType.Instrumental),
         ("Song (Instrumental Version)", VersionType.Instrumental), ("Song (Instrumental Mix)", VersionType.Instrumental), ("Song (Instrumental Edit)", VersionType.Instrumental), ("Song Instrumental Version", VersionType.Instrumental),
-        ("Song (feat. Guest Remix)", VersionType.Remix), ("Song (Remixed by Guest)", VersionType.Remix), ("Song Remixed by Guest", VersionType.Remix), ("Song (Guest Remix)", VersionType.Remix) })
+        ("Song (Intro)", VersionType.NonMusic), ("\"Caterpillars 1st\" (intro)", VersionType.NonMusic), ("Song - Interlude", VersionType.NonMusic), ("Skit", VersionType.NonMusic), ("\"Avril's Cut\" Behind The Scenes Featurette", VersionType.NonMusic), ("Song (feat. Guest Remix)", VersionType.Remix), ("Song (Remixed by Guest)", VersionType.Remix), ("Song Remixed by Guest", VersionType.Remix), ("Song (Guest Remix)", VersionType.Remix) })
         Check(VersionMatcher.MatchVersion(new Track { Title = title })?.VersionType == type, $"version marker detected: {title}");
 
+    Check(VersionMatcher.MatchVersion(new Track { Title = "!!!!!!!", Duration = 14000 })?.VersionType == VersionType.NonMusic, "short punctuation-only spoken intro detected");
+    Check(VersionMatcher.MatchVersion(new Track { Title = "!!!!!!!", Duration = 180000 }) == null, "long punctuation title not filtered");
+    Check(new MusicEnhancerSettings().EnableNonMusicFiltering, "non-music filtering defaults on");
     var filterTracks = new List<Track>
     {
         new() { Id = 1, TrackFileId = 101, Title = "Song (Remix)", Duration = 180000 },

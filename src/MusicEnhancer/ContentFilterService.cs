@@ -110,7 +110,7 @@ public class ContentFilterService : IContentFilterService
                 var type = versionInfo?.VersionType;
                 var tooShort = track.Duration < options.MinimumTrackDurationMs;
                 var tooLong = track.Duration > options.MaximumTrackDurationMs;
-                if (type != VersionType.Commentary &&
+                if (type != VersionType.Commentary && type != VersionType.NonMusic &&
                     (tooShort || (tooLong && type != VersionType.Remix && type != VersionType.Instrumental)))
                 {
                     continue;
@@ -121,7 +121,7 @@ public class ContentFilterService : IContentFilterService
                     if (ShouldFilterVersion(versionInfo.VersionType, options))
                     {
                         if (!HasCompatibleFile(track, versionInfo.VersionType)) continue;
-                        if (options.KeepCleanVersions && versionInfo.VersionType != VersionType.Commentary && HasCleanAdvisory(track) != false)
+                        if (options.KeepCleanVersions && versionInfo.VersionType != VersionType.Commentary && versionInfo.VersionType != VersionType.NonMusic && HasCleanAdvisory(track) != false)
                         {
                             _logger.Debug("MusicEnhancer: Preserving track '{0}' with a clean or unverified advisory", track.Title);
                             continue;
@@ -281,6 +281,7 @@ public class ContentFilterService : IContentFilterService
             VersionType.Clean => !options.KeepCleanVersions,
             VersionType.Commentary => options.EnableCommentaryFiltering,
             VersionType.Instrumental => options.EnableInstrumentalFiltering,
+            VersionType.NonMusic => options.EnableNonMusicFiltering,
             _ => false
         };
     }
@@ -321,16 +322,15 @@ public class ContentFilterService : IContentFilterService
     /// </summary>
     private bool HasTitleMarkerEvidence(string path, Track track, VersionType type)
     {
-        if (type != VersionType.Remix && type != VersionType.Instrumental) return false;
+        if (type != VersionType.Remix && type != VersionType.Instrumental && type != VersionType.NonMusic) return false;
         try
         {
             using var audio = TagLib.File.Create(path);
             var embedded = audio.Tag.Title;
             if (string.IsNullOrWhiteSpace(embedded)) return false;
-            if (VersionMatcher.MatchVersion(new Track { Title = embedded })?.VersionType != type) return false;
+            if (VersionMatcher.MatchVersion(new Track { Title = embedded, Duration = track.Duration })?.VersionType != type) return false;
             var embeddedBase = VersionMatcher.BaseTitle(embedded);
-            return embeddedBase.Length > 0 &&
-                string.Equals(embeddedBase, VersionMatcher.BaseTitle(track.Title), StringComparison.OrdinalIgnoreCase);
+            return string.Equals(embeddedBase, VersionMatcher.BaseTitle(track.Title), StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex)
         {
@@ -365,7 +365,7 @@ public class ContentFilterService : IContentFilterService
                 Guid.TryParse(audio.Tag.MusicBrainzTrackId, out var existing) && expected == existing) return true;
             if (!string.IsNullOrWhiteSpace(audio.Tag.Title) &&
                 string.Equals(audio.Tag.Title.Trim(), track.Title?.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                VersionMatcher.MatchVersion(new Track { Title = audio.Tag.Title })?.VersionType == type) return true;
+                VersionMatcher.MatchVersion(new Track { Title = audio.Tag.Title, Duration = track.Duration })?.VersionType == type) return true;
             return HasTitleMarkerEvidence(file.Path, track, type);
         }
         catch (Exception ex)

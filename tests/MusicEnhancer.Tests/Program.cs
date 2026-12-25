@@ -430,7 +430,7 @@ try
     var factory = Stub<INotificationFactory>.Create((method, args) => method.Name == "All" ? startupDefinitions : throw new Exception(method.Name));
     var startupArtists = Stub<IArtistService>.Create((method, args) => method.Name == "GetAllArtists" ? new List<Artist> { new() { Monitored = true } } : throw new Exception(method.Name));
     var startupAlbumService = Stub<IAlbumService>.Create((method, args) => method.Name == "GetAlbumsByArtist" ? startupAlbums : throw new Exception(method.Name));
-    var startupFilter = Stub<IContentFilterService>.Create((method, args) => StartupFilter(args));
+    var startupFilter = Stub<IContentFilterService>.Create((method, args) => method.Name == "AuditIncompleteUnmonitoredAlbum" ? 0 : StartupFilter(args));
     var startupMetadata = Stub<IMetadataEnhancerService>.Create((method, args) => StartupMetadata());
     var startup = new MusicEnhancerStartupService(startupArtists, startupAlbumService, startupFilter, startupMetadata, factory, LogManager.GetCurrentClassLogger());
     startup.HandleAsync(new ApplicationStartedEvent());

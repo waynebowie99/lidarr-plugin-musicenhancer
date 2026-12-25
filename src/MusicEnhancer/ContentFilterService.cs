@@ -23,6 +23,11 @@ public interface IContentFilterService
     /// singles were acted on (or would be, in FlagOnly mode).
     /// </summary>
     int CleanUpRedundantSingles(Artist artist, MusicEnhancerOptions options);
+
+    /// Dry-run audit: log unmonitored Album/EP/compilation with files but
+    /// missing wanted tracks. Returns missing wanted count (0 = complete
+    /// or not applicable). Changes nothing.
+    int AuditIncompleteUnmonitoredAlbum(Artist artist, Album album, MusicEnhancerOptions options);
 }
 
 public class ContentFilterService : IContentFilterService
@@ -164,6 +169,33 @@ public class ContentFilterService : IContentFilterService
             _logger.Error(ex, "MusicEnhancer: Error filtering content");
         }
         return excludedTrackIds;
+    }
+
+    public int AuditIncompleteUnmonitoredAlbum(Artist artist, Album album, MusicEnhancerOptions options)
+    {
+        if (album.Monitored || IsReleaseType(album, "Single")) return 0;
+        var tracks = _trackService.GetTracksByAlbum(album.Id) ?? new List<Track>();
+        if (tracks.Count == 0 || tracks.All(t => t.TrackFileId <= 0)) return 0;
+        var isSoundtrack = album.SecondaryTypes?.Any(t => string.Equals(t.Name, "Soundtrack", StringComparison.OrdinalIgnoreCase)) == true ||
+            (album.Title?.Contains("soundtrack", StringComparison.OrdinalIgnoreCase) ?? false);
+        bool Wanted(Track track)
+        {
+            var v = VersionMatcher.MatchVersion(track);
+            if (v == null || !ShouldFilterVersion(v.VersionType, options)) return true;
+            if (isSoundtrack && v.VersionType == VersionType.NonMusic) return true;
+            var tooShort = track.Duration < options.MinimumTrackDurationMs;
+            var tooLong = track.Duration > options.MaximumTrackDurationMs;
+            if (v.VersionType != VersionType.Commentary && v.VersionType != VersionType.NonMusic &&
+                (tooShort || (tooLong && v.VersionType != VersionType.Remix && v.VersionType != VersionType.Instrumental))) return true;
+            return false;
+        }
+        var wanted = tracks.Where(Wanted).ToList();
+        var missing = wanted.Where(t => t.TrackFileId <= 0).ToList();
+        if (missing.Count == 0) return 0;
+        _logger.Info("MusicEnhancer: Incomplete unmonitored album '{0}' by '{1}': {2}/{3} wanted tracks present, missing: {4}",
+            album.Title, artist.Name, wanted.Count - missing.Count, wanted.Count,
+            string.Join(", ", missing.Take(10).Select(t => t.Title)) + (missing.Count > 10 ? $" (+{missing.Count - 10} more)" : ""));
+        return missing.Count;
     }
 
     public int CleanUpRedundantSingles(Artist artist, MusicEnhancerOptions options)

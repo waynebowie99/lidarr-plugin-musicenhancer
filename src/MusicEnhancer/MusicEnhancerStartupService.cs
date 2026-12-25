@@ -101,6 +101,8 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
         var options = settings.ToFilterOptions();
         var artistsScanned = 0;
         var albumsScanned = 0;
+        var incompleteAlbums = 0;
+        var incompleteTracks = 0;
 
         _logger.Info("MusicEnhancer: Starting library scan on startup (action={0})", options.VersionFilterAction);
 
@@ -121,6 +123,8 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
                         {
                             var filteredTrackIds = _contentFilterService.FilterContentForArtist(artist, album, options);
                             _metadataEnhancerService.EnhanceMetadataForArtist(artist, album, options, filteredTrackIds);
+                            var missing = _contentFilterService.AuditIncompleteUnmonitoredAlbum(artist, album, options);
+                            if (missing > 0) { Interlocked.Increment(ref incompleteAlbums); Interlocked.Add(ref incompleteTracks, missing); }
                             Interlocked.Increment(ref albumsScanned);
                         }
                         catch (Exception ex)
@@ -145,6 +149,6 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
             return;
         }
 
-        _logger.Info("MusicEnhancer: Startup library scan complete ({0} artists, {1} albums)", artistsScanned, albumsScanned);
+        _logger.Info("MusicEnhancer: Startup library scan complete ({0} artists, {1} albums). Incomplete unmonitored albums: {2} ({3} missing wanted tracks) - dry-run audit only, nothing re-monitored or searched", artistsScanned, albumsScanned, incompleteAlbums, incompleteTracks);
     }
 }

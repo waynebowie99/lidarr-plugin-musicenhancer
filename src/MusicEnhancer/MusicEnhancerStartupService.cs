@@ -110,10 +110,14 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
         {
             // Artists are independent; process several at once. Albums stay
             // sequential within an artist (singles cleanup compares them).
-            Parallel.ForEach(_artistService.GetAllArtists().Where(a => a.Monitored),
+            var monitoredArtists = _artistService.GetAllArtists().Where(a => a.Monitored).ToList();
+            Parallel.ForEach(monitoredArtists,
                 new ParallelOptions { MaxDegreeOfParallelism = 4 }, artist =>
             {
-                Interlocked.Increment(ref artistsScanned);
+                var artistNumber = Interlocked.Increment(ref artistsScanned);
+                if (artistNumber % 50 == 0)
+                    _logger.Info("MusicEnhancer: Startup scan progress: {0}/{1} artists started, {2} albums done, {3} incomplete unmonitored albums so far ({4} missing wanted tracks)",
+                        artistNumber, monitoredArtists.Count, albumsScanned, incompleteAlbums, incompleteTracks);
 
                 try
                 {
@@ -122,9 +126,13 @@ public class MusicEnhancerStartupService : IHandleAsync<ApplicationStartedEvent>
                         try
                         {
                             var filteredTrackIds = _contentFilterService.FilterContentForArtist(artist, album, options);
-                            _metadataEnhancerService.EnhanceMetadataForArtist(artist, album, options, filteredTrackIds);
+                            // Audit before metadata: tagging is the slow part
+                            // (online lookups), and audit lines/summary should
+                            // not wait behind it. Filtering already ran, so
+                            // deletions are reflected in the audit.
                             var missing = _contentFilterService.AuditIncompleteUnmonitoredAlbum(artist, album, options);
                             if (missing > 0) { Interlocked.Increment(ref incompleteAlbums); Interlocked.Add(ref incompleteTracks, missing); }
+                            _metadataEnhancerService.EnhanceMetadataForArtist(artist, album, options, filteredTrackIds);
                             Interlocked.Increment(ref albumsScanned);
                         }
                         catch (Exception ex)

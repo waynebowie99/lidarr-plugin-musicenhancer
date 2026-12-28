@@ -132,7 +132,7 @@ public class MusicEnhancerSettings : IProviderConfig
     [FieldDefinition(29, Label = "Look up recording metadata online", Type = FieldType.Checkbox, HelpText = "Use MusicBrainz to fill missing recording credits, work, community track tags and recognizable moods. Requires Fill missing library tags. Off by default.")]
     public bool EnableRecordingMetadataLookup { get; set; }
 
-    [FieldDefinition(30, Label = "Enable instrumental filtering", Type = FieldType.Checkbox, HelpText = "Filter titles marked Instrumental, Instrumental Version/Mix/Edit. On by default, including existing connections that predate this setting.")]
+    [FieldDefinition(30, Label = "Enable instrumental filtering", Type = FieldType.Checkbox, HelpText = "Filter titles marked Instrumental, Sing-Along, or Karaoke (including Version/Mix/Edit forms). On by default, including existing connections that predate this setting.")]
     public bool EnableInstrumentalFiltering { get; set; }
 
     [FieldDefinition(31, Label = "Scan unmonitored albums on startup", Type = FieldType.Checkbox, HelpText = "Startup scan also processes unmonitored albums of monitored artists, so unwanted versions there are still filtered/tagged. On by default, including existing connections.")]
